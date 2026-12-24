@@ -27,20 +27,20 @@ import {
   getCameraResolution,
   canvasToDataUrl,
   dataUrlToImage
-} from './core.js';
+} from './core.js?v=43';
 
 import {
   renderStrip,
   THEMES,
   FRAMES
-} from './strip.js';
+} from './strip.js?v=43';
 
 import {
   BACKDROPS,
   ensureSegmenter,
   isSegmenterReady,
   drawVideoWithBackdrop
-} from './backdrop.js';
+} from './backdrop.js?v=43';
 
 import {
   getVaultPassphrase,
@@ -48,11 +48,11 @@ import {
   uploadEncryptedRoomShot,
   downloadEncryptedRoomShot,
   deleteRoomShots
-} from './cloud.js?v=42';
+} from './cloud.js?v=43';
 
 import {
   sha256Hex
-} from './crypto.js';
+} from './crypto.js?v=43';
 
 const ERR = {
   NotAllowedError: 'Camera access is blocked. Allow camera access in your browser settings.',
@@ -445,12 +445,12 @@ export function couple(root) {
 
             <div class="two">
               <div>
-                <label for="nameA">Left / First name</label>
-                <input id="nameA" maxlength="20" placeholder="You">
+                <label for="nameA">Left name (optional)</label>
+                <input id="nameA" maxlength="20" placeholder="Leave blank for clean strip">
               </div>
               <div>
-                <label for="nameB">Right / Second name</label>
-                <input id="nameB" maxlength="20" placeholder="Partner">
+                <label for="nameB">Right name (optional)</label>
+                <input id="nameB" maxlength="20" placeholder="Leave blank for clean strip">
               </div>
             </div>
 
@@ -598,7 +598,7 @@ export function couple(root) {
   }
 
   function getInviteUrl() {
-    return `${location.origin}${location.pathname}?v=42#/couple?room=${roomCode}`;
+    return `${location.origin}${location.pathname}?v=43#/couple?room=${roomCode}`;
   }
 
   async function copyText(text, okMsg) {
@@ -1205,8 +1205,8 @@ export function couple(root) {
     q('#booth').classList.add('wide');
     setLamp('ready', 'PRINTED');
 
-    q('#nameA').value = myName || 'You';
-    q('#nameB').value = partnerName || 'Partner';
+    q('#nameA').value = myName || '';
+    q('#nameB').value = partnerName || '';
 
     syncReviewControls();
     draw(true);
@@ -1460,6 +1460,7 @@ export function couple(root) {
 
     // Right half: PARTNER LIVE (Cebu <-> Southern Leyte)
     const partnerFresh = partnerLiveReady && (Date.now() - lastPartnerFrameAt < 4500);
+    // Subtle LIVE badge cleanly in top-right corner
     if (partnerFresh) {
       pctx.save();
       pctx.beginPath();
@@ -1468,21 +1469,20 @@ export function couple(root) {
       pctx.drawImage(partnerLiveImg, half, 0, half, h);
       pctx.restore();
 
-      // Subtle LIVE badge safely below top-right name pill
       pctx.save();
       pctx.fillStyle = 'rgba(0,0,0,.64)';
       pctx.beginPath();
-      pctx.roundRect(w - 72, 38, 60, 20, 10);
+      pctx.roundRect(w - 72, 12, 60, 20, 10);
       pctx.fill();
       pctx.fillStyle = '#e63946';
       pctx.beginPath();
-      pctx.arc(w - 58, 48, 3.5, 0, Math.PI * 2);
+      pctx.arc(w - 58, 22, 3.5, 0, Math.PI * 2);
       pctx.fill();
       pctx.fillStyle = '#fff';
       pctx.font = 'bold 9.5px Georgia';
       pctx.textAlign = 'left';
       pctx.textBaseline = 'middle';
-      pctx.fillText('LIVE', w - 50, 48.5);
+      pctx.fillText('LIVE', w - 50, 22.5);
       pctx.restore();
     } else {
       const bg = pctx.createLinearGradient(half, 0, w, h);
@@ -1542,23 +1542,6 @@ export function couple(root) {
     pctx.textAlign = 'center';
     pctx.textBaseline = 'middle';
     pctx.fillText('♥', half, 55);
-
-    // Corner name pills at TOP-LEFT & TOP-RIGHT (clear of bottom tap hint!)
-    const drawTag = (text, cx) => {
-      pctx.font = 'bold 11px Georgia';
-      const tw = Math.max(54, pctx.measureText(text).width + 20);
-      pctx.fillStyle = 'rgba(0,0,0,.60)';
-      pctx.beginPath();
-      pctx.roundRect(cx - tw / 2, 10, tw, 22, 11);
-      pctx.fill();
-      pctx.fillStyle = '#F0E6D2';
-      pctx.textAlign = 'center';
-      pctx.textBaseline = 'middle';
-      pctx.fillText(text, cx, 21);
-    };
-
-    drawTag(myName || 'You', half / 2);
-    drawTag(partnerName || 'Partner', half + half / 2);
     pctx.restore();
   }
 
@@ -1843,12 +1826,11 @@ export function couple(root) {
   }
 
   function getStripOptions() {
+    const a = (q('#nameA')?.value || '').trim();
+    const b = (q('#nameB')?.value || '').trim();
     return {
       ...o,
-      names: [
-        (q('#nameA')?.value || myName || 'You').trim(),
-        (q('#nameB')?.value || partnerName || 'Partner').trim()
-      ]
+      names: (a || b) ? [a, b] : []
     };
   }
 

@@ -1,7 +1,7 @@
 
-import { $, sleep } from './core.js';
-import { solo } from './solo.js';
-import { couple } from './couple.js?v=42';
+import { $, sleep } from './core.js?v=43';
+import { solo } from './solo.js?v=43';
+import { couple } from './couple.js?v=43';
 import {
   home,
   memories,
@@ -9,13 +9,13 @@ import {
   settings,
   openVaultModal,
   privateGate
-} from './pages.js';
+} from './pages.js?v=43';
 import {
   isCloudConfigured,
   isSignedIn,
   signOutAndLock
-} from './cloud.js?v=42';
-import { confirmDlg, toast } from './core.js';
+} from './cloud.js?v=43';
+import { confirmDlg, toast } from './core.js?v=43';
 
 // ========================================
 // BOOTH ROUTES

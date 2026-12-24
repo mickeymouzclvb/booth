@@ -1400,7 +1400,7 @@ blockquote {
 
 .review {
   display: grid;
-  grid-template-columns: minmax(0,300px) minmax(0,1fr);
+  grid-template-columns: minmax(0,340px) minmax(0,1fr);
   gap: 28px;
   align-items: start;
   width: 100%;
@@ -1410,23 +1410,42 @@ blockquote {
   position: sticky;
   top: 84px;
   width: 100%;
-  max-width: 288px;
+  max-width: 340px;
   margin: 0 auto;
   background: linear-gradient(180deg, #1b130e, #120c09);
   border: 1px solid rgba(217,164,65,.28);
-  border-radius: 12px;
-  padding: 14px 12px 12px;
+  border-radius: 14px;
+  padding: 16px 14px 14px;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 10px;
   max-height: calc(100svh - 104px);
   overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(217,164,65,.35) transparent;
   box-shadow: inset 0 2px 12px rgba(0,0,0,.55);
 }
 
+.rv-prev::-webkit-scrollbar {
+  width: 6px;
+}
+
+.rv-prev::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.rv-prev::-webkit-scrollbar-thumb {
+  background: rgba(217,164,65,.32);
+  border-radius: 999px;
+}
+
+.rv-prev::-webkit-scrollbar-thumb:hover {
+  background: rgba(217,164,65,.55);
+}
+
 .couple-page .rv-prev {
-  max-width: 320px;
+  max-width: 340px;
 }
 
 .strip-preview-label {
@@ -1465,7 +1484,7 @@ blockquote {
 
 .rv-prev canvas {
   display: block;
-  width: min(100%, 270px);
+  width: min(100%, 306px);
   height: auto;
   margin: 0 auto;
   border-radius: 4px;
@@ -1795,10 +1814,11 @@ blockquote {
   left: 0;
   right: 0;
   bottom: 0;
-  padding: 4px 3px;
+  padding: 8px 4px 4px;
   color: #fff;
-  background: rgba(0,0,0,.58);
+  background: linear-gradient(transparent, rgba(0,0,0,.74));
   font-size: 9px;
+  letter-spacing: .2px;
   line-height: 1.2;
   text-align: center;
 }

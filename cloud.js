@@ -4,13 +4,13 @@
 // End-to-End AES-256-GCM encryption before anything leaves your device
 // =============================================
 
-import { SUPABASE_CONFIG } from './supabase-config.js';
+import { SUPABASE_CONFIG } from './supabase-config.js?v=43';
 import {
   encryptBlob,
   decryptToBlob,
   encryptText,
   decryptText
-} from './crypto.js';
+} from './crypto.js?v=43';
 
 const STORAGE_KEY = 'booth.cloud';
 const SESSION_KEY = 'booth.vault.session';

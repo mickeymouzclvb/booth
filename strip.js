@@ -639,16 +639,14 @@ function drawThemeDecor(c, w, h, theme) {
     c.restore();
 
     drawCandyBorder(c, w, h, 10);
-    drawStringLights(c, w, 32, 22);
-    drawPineCorner(c, 16, 16, 1);
-    drawPineCorner(c, w - 16, 16, -1);
-    drawOrnament(c, 42, 130, 12, '#1F6B3C', 28);
-    drawOrnament(c, w - 42, 138, 11, '#E0B04C', 36);
+    drawStringLights(c, w, 24, 15);
+    drawPineCorner(c, 16, 14, 1);
+    drawPineCorner(c, w - 16, 14, -1);
 
     for (let i = 0; i < 12; i++) {
-      const side = i % 2 === 0 ? 24 : w - 24;
-      const y = 180 + i * ((h - 320) / 12);
-      drawSnowflake(c, side + (rand(i + 5) - 0.5) * 14, y, 6 + rand(i + 13) * 4, 'rgba(255,248,232,.55)');
+      const side = i % 2 === 0 ? 22 : w - 22;
+      const y = 140 + i * ((h - 280) / 12);
+      drawSnowflake(c, side + (rand(i + 5) - 0.5) * 10, y, 5 + rand(i + 13) * 3.5, 'rgba(255,248,232,.52)');
     }
   }
 
@@ -920,12 +918,12 @@ function drawPhoto(c, im, x, y, w, h, theme, frame) {
   c.save();
 
   const isPolaroid = theme === 'polaroid' || frame === 'polaroid';
-  const border = isPolaroid ? 12 : 7;
+  const border = isPolaroid ? 12 : 8;
   const bottomChin = isPolaroid ? 38 : border;
 
-  c.shadowColor = 'rgba(0,0,0,.32)';
-  c.shadowBlur = 14;
-  c.shadowOffsetY = 5;
+  c.shadowColor = 'rgba(0,0,0,.22)';
+  c.shadowBlur = 10;
+  c.shadowOffsetY = 3;
 
   c.fillStyle =
     theme === 'black' ||
@@ -969,15 +967,15 @@ function drawPhoto(c, im, x, y, w, h, theme, frame) {
 
   // Subtle diagonal glossy photobooth print sheen
   const sheen = c.createLinearGradient(x, y, x + w * 0.8, y + h * 0.65);
-  sheen.addColorStop(0, 'rgba(255,255,255,.09)');
+  sheen.addColorStop(0, 'rgba(255,255,255,.07)');
   sheen.addColorStop(0.45, 'rgba(255,255,255,0)');
-  sheen.addColorStop(1, 'rgba(0,0,0,.04)');
+  sheen.addColorStop(1, 'rgba(0,0,0,.03)');
   c.fillStyle = sheen;
   c.fillRect(x, y, w, h);
 
   // Subtle inner photographic border
-  c.strokeStyle = 'rgba(0,0,0,.18)';
-  c.lineWidth = 1.5;
+  c.strokeStyle = 'rgba(0,0,0,.14)';
+  c.lineWidth = 1;
   c.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
 
   c.restore();
@@ -992,8 +990,8 @@ function drawPhoto(c, im, x, y, w, h, theme, frame) {
   }
 
   if (frame === 'xmas') {
-    drawHolly(c, x + 6, y + 2, 0.72, -0.35);
-    drawHolly(c, x + w - 6, y + h - 2, 0.72, 2.75);
+    drawHolly(c, x - 2, y - 2, 0.52, -0.35);
+    drawHolly(c, x + w + 2, y + h + 2, 0.52, 2.75);
   }
 
   if (frame === 'stitched') {
@@ -1045,7 +1043,7 @@ function drawCoverHalf(c, im, dx, dy, dw, dh) {
   c.restore();
 }
 
-function drawDuoPhoto(c, imA, imB, x, y, w, h, theme, frame, showHeart = false) {
+function drawDuoPhoto(c, imA, imB, x, y, w, h, theme, frame) {
   if (!imA && !imB) return;
 
   c.save();
@@ -1054,9 +1052,9 @@ function drawDuoPhoto(c, imA, imB, x, y, w, h, theme, frame, showHeart = false) 
   const border = isPolaroid ? 12 : 8;
   const bottomChin = isPolaroid ? 38 : border;
 
-  c.shadowColor = 'rgba(0,0,0,.32)';
-  c.shadowBlur = 14;
-  c.shadowOffsetY = 5;
+  c.shadowColor = 'rgba(0,0,0,.22)';
+  c.shadowBlur = 10;
+  c.shadowOffsetY = 3;
 
   c.fillStyle =
     theme === 'black' ||
@@ -1089,8 +1087,8 @@ function drawDuoPhoto(c, imA, imB, x, y, w, h, theme, frame, showHeart = false) 
   drawCoverHalf(c, imA, x, y, half, h);
   drawCoverHalf(c, imB, x + half, y, w - half, h);
 
-  // Subtle center seam where both cameras meet
-  c.strokeStyle = 'rgba(255,255,255,.5)';
+  // Clean crisp hairline seam between the two 1:1 squares
+  c.strokeStyle = 'rgba(255,255,255,.72)';
   c.lineWidth = 2;
   c.beginPath();
   c.moveTo(x + half, y);
@@ -1099,28 +1097,18 @@ function drawDuoPhoto(c, imA, imB, x, y, w, h, theme, frame, showHeart = false) 
 
   // Subtle glossy print sheen
   const sheen = c.createLinearGradient(x, y, x + w * 0.75, y + h * 0.65);
-  sheen.addColorStop(0, 'rgba(255,255,255,.08)');
+  sheen.addColorStop(0, 'rgba(255,255,255,.06)');
   sheen.addColorStop(0.45, 'rgba(255,255,255,0)');
-  sheen.addColorStop(1, 'rgba(0,0,0,.04)');
+  sheen.addColorStop(1, 'rgba(0,0,0,.03)');
   c.fillStyle = sheen;
   c.fillRect(x, y, w, h);
 
   // Thin photographic inner border
-  c.strokeStyle = 'rgba(0,0,0,.18)';
-  c.lineWidth = 1.5;
+  c.strokeStyle = 'rgba(0,0,0,.14)';
+  c.lineWidth = 1;
   c.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
 
   c.restore();
-
-  if (showHeart) {
-    drawHeart(
-      c,
-      x + w / 2,
-      y + h - 14,
-      9,
-      theme === 'xmas' || theme === 'xmasGreen' ? '#F2CF78' : '#E63946'
-    );
-  }
 
   if (isPolaroid) {
     c.save();
@@ -1132,8 +1120,8 @@ function drawDuoPhoto(c, imA, imB, x, y, w, h, theme, frame, showHeart = false) 
   }
 
   if (frame === 'xmas') {
-    drawHolly(c, x + 6, y + 2, 0.74, -0.35);
-    drawHolly(c, x + w - 6, y + h - 2, 0.74, 2.75);
+    drawHolly(c, x - 2, y - 2, 0.52, -0.35);
+    drawHolly(c, x + w + 2, y + h + 2, 0.52, 2.75);
   }
 
   if (frame === 'stitched') {
@@ -1290,10 +1278,12 @@ export function renderStrip(cv, imgs, o = {}) {
   const frame = validFrames.includes(o.frame) ? o.frame : 'classic';
   const isPolaroid = theme === 'polaroid' || frame === 'polaroid';
 
-  const names = Array.isArray(o.names)
+  const rawNames = Array.isArray(o.names)
     ? o.names.map(n => String(n || '').trim())
     : [];
-  const hasTwoNames = names.length >= 2 && (names[0] || names[1]);
+  const isGenericName = n => !n || /^(you|partner|partner 1|partner 2)$/i.test(n);
+  const hasRealNames = rawNames.length >= 2 && (!isGenericName(rawNames[0]) || !isGenericName(rawNames[1]));
+  const names = hasRealNames ? rawNames : [];
 
   let layout = o.layout || (imgs.length === 8 ? 'duo' : 'vertical');
   if (layout !== 'grid' && layout !== 'woven' && layout !== 'vertical' && layout !== 'duo') {
@@ -1334,35 +1324,32 @@ export function renderStrip(cv, imgs, o = {}) {
   const cols = layout === 'grid' ? 2 : 1;
   const rows = isDuo ? 4 : Math.ceil(orderedImgs.length / cols);
 
+  // True 1:1 square photo proportions across all layouts
   const w = layout === 'grid'
-    ? Math.max(480, Number(o.stripWidth) || 760)
+    ? Math.max(480, Number(o.stripWidth) || 752)
     : isDuo
-      ? Math.max(520, Number(o.stripWidth) || 680)
+      ? Math.max(520, Number(o.stripWidth) || 668)
       : Math.max(320, Number(o.stripWidth) || 544);
 
-  const pad = (layout === 'grid' || isDuo) ? 44 : 48;
-  const colGap = 28;
+  const pad = layout === 'grid' ? 48 : isDuo ? 44 : 52;
+  const colGap = 24;
   const pw = layout === 'grid'
     ? Math.floor((w - pad * 2 - colGap) / 2)
     : isDuo
       ? w - pad * 2
-      : Math.min(Number(o.photoWidth) || 448, w - pad * 2);
+      : Math.min(Number(o.photoWidth) || 440, w - pad * 2);
   const ph = layout === 'grid'
-    ? (Number(o.photoHeight) || Math.round(pw * 0.85))
+    ? (Number(o.photoHeight) || pw)
     : isDuo
-      ? (Number(o.photoHeight) || 320)
-      : (Number(o.photoHeight) || Math.round(pw * 0.78));
+      ? (Number(o.photoHeight) || Math.round(pw / 2))
+      : (Number(o.photoHeight) || pw);
 
-  const baseGap = Number(o.photoGap) || (layout === 'grid' ? 22 : isDuo ? 26 : 24);
+  const baseGap = Number(o.photoGap) || (layout === 'grid' ? 22 : isDuo ? 22 : 24);
   const gap = isPolaroid ? Math.max(baseGap, isDuo ? 58 : 56) : baseGap;
 
-  let topPad = hasHeader ? 108 : 52;
-  if ((layout === 'grid' || isDuo) && hasTwoNames) {
-    topPad += 28;
-  }
-
-  const bottomPad = isPolaroid ? 50 : 28;
-  const foot = hasTwoNames ? 210 : 190;
+  const topPad = hasHeader ? 94 : 52;
+  const bottomPad = isPolaroid ? 48 : 26;
+  const foot = hasRealNames ? 210 : 185;
 
   const h =
     topPad +
@@ -1393,9 +1380,9 @@ export function renderStrip(cv, imgs, o = {}) {
   // Main frame.
   if (frame === 'xmas' && theme !== 'xmas' && theme !== 'xmasPlaid') {
     drawCandyBorder(c, w, h, 10);
-    drawStringLights(c, w, 32, 20);
+    drawStringLights(c, w, 24, 15);
   } else if (frame === 'xmas') {
-    drawStringLights(c, w, 32, 20);
+    drawStringLights(c, w, 24, 15);
   }
 
   if (frame === 'film') {
@@ -1410,22 +1397,7 @@ export function renderStrip(cv, imgs, o = {}) {
     drawTornBorder(c, w, h);
   }
 
-  // Partner column headers for 2x4 grid and duo side-by-side layouts
   const textColor = COLORS[theme] || COLORS.cream;
-  if ((layout === 'grid' || isDuo) && hasTwoNames) {
-    c.save();
-    c.font = `italic bold 16px ${FONTS.serif}`;
-    c.fillStyle = textColor;
-    c.textAlign = 'center';
-    c.globalAlpha = 0.92;
-    const labelY = topPad - 18;
-    const leftCX = isDuo ? pad + pw / 4 : pad + pw / 2;
-    const rightCX = isDuo ? pad + (pw * 3) / 4 : pad + pw + colGap + pw / 2;
-    c.fillText(names[0] || 'Partner 1', leftCX, labelY);
-    c.fillText(names[1] || 'Partner 2', rightCX, labelY);
-    drawHeart(c, w / 2, labelY - 4, 8, theme === 'xmas' || theme === 'xmasGreen' ? '#F2CF78' : '#A6303A');
-    c.restore();
-  }
 
   // Photos.
   const singleX = (w - pw) / 2;
@@ -1433,7 +1405,7 @@ export function renderStrip(cv, imgs, o = {}) {
   if (isDuo) {
     for (let row = 0; row < 4; row++) {
       const py = topPad + row * (ph + gap);
-      drawDuoPhoto(c, imgs[row], imgs[row + 4], singleX, py, pw, ph, theme, frame, Boolean(o.hearts));
+      drawDuoPhoto(c, imgs[row], imgs[row + 4], singleX, py, pw, ph, theme, frame);
 
       if (frame === 'film') {
         c.save();
@@ -1528,19 +1500,19 @@ export function renderStrip(cv, imgs, o = {}) {
     ? FONTS.bold
     : FONTS.typewriter;
 
-  c.font = `bold 27px ${titleFont}`;
+  c.font = `bold 24px ${titleFont}`;
   c.fillText(title, w / 2, footerY + 46);
 
-  let cursorY = footerY + 84;
+  let cursorY = footerY + 82;
 
-  // Couple names line in footer
-  if (hasTwoNames) {
-    const label = `${names[0] || 'You'}  ♥  ${names[1] || 'Partner'}`;
-    const nSize = fitText(c, label, w - 96, 20, FONTS.serif);
+  // Optional custom names line (only when user types real names — never generic "You ♥ Partner")
+  if (hasRealNames) {
+    const label = [names[0], names[1]].filter(Boolean).join('  ♥  ');
+    const nSize = fitText(c, label, w - 96, 18, FONTS.serif);
     c.font = `italic bold ${nSize}px ${FONTS.serif}`;
     c.fillStyle = theme === 'xmas' || theme === 'xmasGreen' ? '#F3D283' : textColor;
     c.fillText(label, w / 2, cursorY, w - 80);
-    cursorY += 32;
+    cursorY += 30;
   }
 
   // Caption.
@@ -1551,7 +1523,7 @@ export function renderStrip(cv, imgs, o = {}) {
       c,
       subtitle,
       w - 100,
-      hasTwoNames ? 22 : 25,
+      hasRealNames ? 20 : 21,
       font
     );
 
@@ -1564,12 +1536,12 @@ export function renderStrip(cv, imgs, o = {}) {
       cursorY,
       w - 80
     );
-    cursorY += 30;
+    cursorY += 28;
   }
 
   // Date.
   if (caption && date && frame !== 'stamped') {
-    c.font = `15px ${FONTS.serif}`;
+    c.font = `14px ${FONTS.serif}`;
     c.fillStyle = textColor;
     c.globalAlpha = 0.78;
 
@@ -1583,7 +1555,7 @@ export function renderStrip(cv, imgs, o = {}) {
   c.globalAlpha = 1;
 
   // Theme-specific footer decoration.
-  const ornamentY = h - 32;
+  const ornamentY = h - 34;
   if (theme === 'xmas' || theme === 'xmasPlaid') {
     drawHolly(c, w / 2, ornamentY - 2, 1.05, 0);
   } else if (theme === 'xmasGreen') {
@@ -1625,7 +1597,7 @@ export function renderStrip(cv, imgs, o = {}) {
     drawHolly(c, w - 34, footerY + 34, 0.85, 0.25);
   }
 
-  // Optional hearts.
+  // Optional hearts flanking footer title only.
   if (o.hearts) {
     const color =
       theme === 'cream' ||
@@ -1635,8 +1607,8 @@ export function renderStrip(cv, imgs, o = {}) {
         ? '#A6303A'
         : '#F2CF78';
 
-    drawHeart(c, pad + 20, footerY + 40, 14, color);
-    drawHeart(c, w - pad - 20, footerY + 40, 14, color);
+    drawHeart(c, pad + 18, footerY + 38, 11, color);
+    drawHeart(c, w - pad - 18, footerY + 38, 11, color);
   }
 
   return cv;

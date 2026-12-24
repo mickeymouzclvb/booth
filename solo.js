@@ -26,20 +26,20 @@ import {
   canShare,
   tapToFocus,
   getCameraResolution
-} from './core.js';
+} from './core.js?v=43';
 
 import {
   renderStrip,
   THEMES,
   FRAMES
-} from './strip.js';
+} from './strip.js?v=43';
 
 import {
   BACKDROPS,
   ensureSegmenter,
   isSegmenterReady,
   drawVideoWithBackdrop
-} from './backdrop.js';
+} from './backdrop.js?v=43';
 
 const POSE_PROMPTS = [
   'Strike a pose!',
