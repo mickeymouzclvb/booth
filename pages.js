@@ -1,5 +1,5 @@
-import {$,cfg,toast,confirmDlg,dialog,download,mem,FILTERS} from './core.js?v=46';
-import {fmtDate} from './strip.js?v=46';
+import {$,cfg,toast,confirmDlg,dialog,download,mem,FILTERS} from './core.js?v=47';
+import {fmtDate} from './strip.js?v=47';
 import {
   isCloudConfigured,
   isSignedIn,
@@ -11,7 +11,7 @@ import {
   signOutAndLock,
   testCloudConnection,
   downloadUrl
-} from './cloud.js?v=46';
+} from './cloud.js?v=47';
 
 export function openVaultModal(onSuccess) {
   const d = dialog(`

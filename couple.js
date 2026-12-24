@@ -31,20 +31,20 @@ import {
   getCameraZoomRange,
   canvasToDataUrl,
   dataUrlToImage
-} from './core.js?v=46';
+} from './core.js?v=47';
 
 import {
   renderStrip,
   THEMES,
   FRAMES
-} from './strip.js?v=46';
+} from './strip.js?v=47';
 
 import {
   BACKDROPS,
   ensureSegmenter,
   isSegmenterReady,
   drawVideoWithBackdrop
-} from './backdrop.js?v=46';
+} from './backdrop.js?v=47';
 
 import {
   getVaultPassphrase,
@@ -52,11 +52,11 @@ import {
   uploadEncryptedRoomShot,
   downloadEncryptedRoomShot,
   deleteRoomShots
-} from './cloud.js?v=46';
+} from './cloud.js?v=47';
 
 import {
   sha256Hex
-} from './crypto.js?v=46';
+} from './crypto.js?v=47';
 
 const ERR = {
   NotAllowedError: 'Camera access is blocked. Allow camera access in your browser settings.',
@@ -238,11 +238,11 @@ export function couple(root) {
   let partnerExpectedCount = count; // 8 normally, or 4 if importing a legacy .booth pack
   let plan = [...ALL_INDICES];
 
-  // Photo picker state (choose 4 out of 8 — Sync Together or Separate!)
+  // Photo picker state (choose 4 out of 8 paired couple photos — Sync Together or Separate!)
   let mySelected = [0, 1, 2, 3];
   let partnerSelected = [0, 1, 2, 3];
   let syncPicks = true;
-  let activePhotoTab = 'mine'; // 'mine' | 'partner'
+  let activePhotoTab = 'pairs'; // 'pairs' | 'mine' | 'partner'
   let inReview = false;
   let hasDispensed = false;
 
@@ -462,9 +462,10 @@ export function couple(root) {
           <h2 id="trayTitle">Your 8 photos are ready!</h2>
           <p class="muted" id="traySub">Pre-pick your favorite 4 photos below while waiting for your partner.</p>
           <p class="pick-meta" id="trayMeta">Selected 4 of 8</p>
-          <div class="thumbs" id="myThumbs"></div>
+          <div class="thumbs paired" id="myThumbs"></div>
 
           <div class="tray-actions" id="trayActions">
+            <button class="btn brass" type="button" id="forceReviewBtn" hidden>Continue with Partner’s Photos ♥</button>
             <button class="btn" type="button" id="sendPackBtn" hidden>Send .booth Pack to Partner</button>
             <button class="btn ghost" type="button" id="exportBackupBtn">Export .booth Backup</button>
             <button class="btn ghost" type="button" id="retakeAllMyBtn">Retake all 8</button>
@@ -495,11 +496,12 @@ export function couple(root) {
             <div class="pair-slots" id="pairSlots"></div>
 
             <div class="seg pick-tabs" id="pickWhoSeg">
-              <button type="button" data-w="mine" class="on">My 8 Photos (4/4)</button>
-              <button type="button" data-w="partner">Partner’s 8 Photos (4/4)</button>
+              <button type="button" data-w="pairs" class="on">Our 8 Couple Photos</button>
+              <button type="button" data-w="mine">Swap Left</button>
+              <button type="button" data-w="partner">Swap Right</button>
             </div>
 
-            <div class="thumbs" id="pickThumbs"></div>
+            <div class="thumbs paired" id="pickThumbs"></div>
 
             <label>Strip layout</label>
             <div class="seg layout-seg" id="layoutSeg">
@@ -663,7 +665,7 @@ export function couple(root) {
   }
 
   function getInviteUrl() {
-    return `${location.origin}${location.pathname}?v=46#/couple?room=${roomCode}`;
+    return `${location.origin}${location.pathname}?v=47#/couple?room=${roomCode}`;
   }
 
   async function copyText(text, okMsg) {
@@ -749,6 +751,46 @@ export function couple(root) {
   // 8 -> 4 PHOTO PICKER (SYNC OR SEPARATE)
   // =====================================
 
+  function broadcastPicks() {
+    if (!syncPicks || !isLiveMode() || !connected) return;
+    bcast('both-picks', { mySelected, partnerSelected });
+    bcast('my-picks', { selected: mySelected });
+    bcast('partner-picks', { selected: partnerSelected });
+  }
+
+  function findFirstAvailablePartnerIdx(preferred) {
+    if (partnerImages[preferred]) return preferred;
+    const avail = partnerImages.map((im, idx) => (im ? idx : -1)).filter(idx => idx !== -1);
+    return avail.length ? avail[0] : preferred;
+  }
+
+  function togglePairPick(photoIndex) {
+    const existingSlot = mySelected.findIndex((m, idx) => m === photoIndex && (partnerSelected[idx] === photoIndex || !partnerImages[photoIndex]));
+    const fallbackSlot = existingSlot !== -1 ? existingSlot : mySelected.indexOf(photoIndex);
+
+    if (fallbackSlot !== -1) {
+      mySelected.splice(fallbackSlot, 1);
+      if (fallbackSlot < partnerSelected.length) {
+        partnerSelected.splice(fallbackSlot, 1);
+      }
+    } else {
+      if (mySelected.length >= stripCount) {
+        toast('Your strip has 4 slots. Remove one couple photo before adding another.');
+        return;
+      }
+      mySelected.push(photoIndex);
+      if (partnerSelected.length < stripCount) {
+        const pIdx = findFirstAvailablePartnerIdx(photoIndex);
+        partnerSelected.push(pIdx);
+      }
+    }
+
+    broadcastPicks();
+    renderTrayThumbs();
+    renderReviewPicker();
+    draw();
+  }
+
   function togglePick(who, photoIndex) {
     const arr = who === 'mine' ? mySelected : partnerSelected;
     const pos = arr.indexOf(photoIndex);
@@ -763,33 +805,127 @@ export function couple(root) {
       arr.push(photoIndex);
     }
 
-    if (syncPicks && isLiveMode() && connected) {
-      if (who === 'mine') bcast('my-picks', { selected: mySelected });
-      else bcast('partner-picks', { selected: partnerSelected });
-    }
-
+    broadcastPicks();
     renderTrayThumbs();
     renderReviewPicker();
     draw();
   }
 
   function removePickSlot(who, slotIdx) {
-    const arr = who === 'mine' ? mySelected : partnerSelected;
-    if (slotIdx < 0 || slotIdx >= arr.length) return;
-    arr.splice(slotIdx, 1);
-
-    if (syncPicks && isLiveMode() && connected) {
-      if (who === 'mine') bcast('my-picks', { selected: mySelected });
-      else bcast('partner-picks', { selected: partnerSelected });
+    if (who === 'pairs') {
+      if (slotIdx >= 0 && slotIdx < mySelected.length) mySelected.splice(slotIdx, 1);
+      if (slotIdx >= 0 && slotIdx < partnerSelected.length) partnerSelected.splice(slotIdx, 1);
+    } else {
+      const arr = who === 'mine' ? mySelected : partnerSelected;
+      if (slotIdx < 0 || slotIdx >= arr.length) return;
+      arr.splice(slotIdx, 1);
     }
 
+    broadcastPicks();
     renderTrayThumbs();
     renderReviewPicker();
     draw();
   }
 
+  function drawCoverSquareTo(ctx, photo, dx, dy, size) {
+    const iw = photo.naturalWidth || photo.width;
+    const ih = photo.naturalHeight || photo.height;
+    if (!iw || !ih) return;
+    const scale = Math.max(size / iw, size / ih);
+    const sw = size / scale;
+    const sh = size / scale;
+    ctx.drawImage(photo, (iw - sw) / 2, (ih - sh) / 2, sw, sh, dx, dy, size, size);
+  }
+
+  function renderPairedThumbGrid(container) {
+    if (!container) return;
+    container.classList.add('paired');
+    container.innerHTML = '';
+
+    for (let i = 0; i < count; i++) {
+      const leftImg = myShots[i];
+      const rightImg = partnerImages[i];
+      if (!leftImg && !rightImg) continue;
+
+      const slotIdx = mySelected.indexOf(i);
+      const selected = slotIdx !== -1;
+
+      const fig = document.createElement('figure');
+      fig.className = `photo-choice paired${selected ? ' selected' : ''}`;
+
+      const cv = document.createElement('canvas');
+      cv.width = 320;
+      cv.height = 160;
+      const g = cv.getContext('2d');
+
+      // Left 1:1 square
+      if (leftImg) {
+        drawCoverSquareTo(g, leftImg, 0, 0, 160);
+      } else {
+        g.fillStyle = '#201611';
+        g.fillRect(0, 0, 160, 160);
+        g.fillStyle = '#9C8C74';
+        g.font = 'italic 13px Georgia';
+        g.textAlign = 'center';
+        g.textBaseline = 'middle';
+        g.fillText(`Waiting #${i + 1}…`, 80, 80);
+      }
+
+      // Right 1:1 square
+      if (rightImg) {
+        drawCoverSquareTo(g, rightImg, 160, 0, 160);
+      } else {
+        g.fillStyle = '#201611';
+        g.fillRect(160, 0, 160, 160);
+        g.fillStyle = '#D9A441';
+        g.font = '18px Georgia';
+        g.textAlign = 'center';
+        g.textBaseline = 'middle';
+        g.fillText('♥', 240, 68);
+        g.fillStyle = '#9C8C74';
+        g.font = 'italic 12px Georgia';
+        g.fillText(`Waiting #${i + 1}…`, 240, 96);
+      }
+
+      // Crisp center hairline seam
+      g.strokeStyle = 'rgba(255,255,255,.78)';
+      g.lineWidth = 2;
+      g.beginPath();
+      g.moveTo(160, 0);
+      g.lineTo(160, 160);
+      g.stroke();
+
+      const cap = document.createElement('figcaption');
+      cap.textContent = `Couple Photo ${i + 1}`;
+
+      const rowActs = document.createElement('div');
+      rowActs.className = 'pair-card-acts';
+
+      const choose = document.createElement('button');
+      choose.type = 'button';
+      choose.className = 'choose-photo';
+      choose.textContent = selected ? `Slot ${slotIdx + 1} · Remove` : 'Add to strip';
+      choose.onclick = () => togglePairPick(i);
+
+      rowActs.append(choose);
+
+      if (leftImg) {
+        const ret = document.createElement('button');
+        ret.type = 'button';
+        ret.className = 'retake-photo';
+        ret.textContent = 'Retake mine';
+        ret.onclick = () => retakeMy([i]);
+        rowActs.append(ret);
+      }
+
+      fig.append(cv, cap, rowActs);
+      container.append(fig);
+    }
+  }
+
   function renderThumbGrid(container, images, selectedArr, who, allowRetake) {
     if (!container) return;
+    container.classList.remove('paired');
     container.innerHTML = '';
 
     images.forEach((photo, i) => {
@@ -802,13 +938,7 @@ export function couple(root) {
       const t = document.createElement('canvas');
       t.width = 200;
       t.height = 200;
-      const tctx = t.getContext('2d');
-      const iw = photo.naturalWidth || photo.width;
-      const ih = photo.naturalHeight || photo.height;
-      const scale = Math.max(200 / iw, 200 / ih);
-      const sw = 200 / scale;
-      const sh = 200 / scale;
-      tctx.drawImage(photo, (iw - sw) / 2, (ih - sh) / 2, sw, sh, 0, 0, 200, 200);
+      drawCoverSquareTo(t.getContext('2d'), photo, 0, 0, 200);
 
       const cap = document.createElement('figcaption');
       cap.textContent = `Photo ${i + 1}`;
@@ -840,50 +970,59 @@ export function couple(root) {
     const meta = q('#trayMeta');
     if (meta) {
       meta.textContent = mySelected.length === stripCount
-        ? `Ready! ${mySelected.length} of ${stripCount} photos picked for the strip.`
+        ? `Selected ${mySelected.length} of ${stripCount} couple photos · Partner sent ${partnerCount}/${partnerExpectedCount}.`
         : `Selected ${mySelected.length} of ${stripCount} — pick ${stripCount - mySelected.length} more.`;
     }
-    renderThumbGrid(q('#myThumbs'), myShots, mySelected, 'mine', true);
+
+    const forceBtn = q('#forceReviewBtn');
+    if (forceBtn) {
+      const canContinueEarly = partnerCount >= stripCount && partnerCount < partnerExpectedCount;
+      forceBtn.hidden = !canContinueEarly;
+      if (canContinueEarly) {
+        forceBtn.textContent = `Continue with ${partnerCount} Partner Photos ♥`;
+      }
+    }
+
+    renderPairedThumbGrid(q('#myThumbs'));
   }
 
   function renderReviewPicker() {
     if (!inReview) return;
 
-    // Mode toggle
     [...q('#pickModeSeg').children].forEach(b => {
       b.classList.toggle('on', (b.dataset.m === 'sync') === syncPicks);
     });
     q('#pickModeHint').textContent = syncPicks
-      ? 'Both phones stay synced on the same 4 chosen photos live ♥'
-      : 'Independent mode — pick your own favorite 4 photos without affecting your partner’s screen.';
+      ? 'Both phones stay synced on the same 4 chosen couple photos live ♥'
+      : 'Independent mode — pick your own favorite 4 couple photos without affecting your partner’s screen.';
 
-    // Tab labels & active state
-    const mineLabel = `My ${count} Photos (${mySelected.length}/${stripCount})`;
-    const partnerLabel = `${partnerName ? `${partnerName}’s` : 'Partner’s'} ${partnerExpectedCount} (${partnerSelected.length}/${stripCount})`;
     [...q('#pickWhoSeg').children].forEach(b => {
-      if (b.dataset.w === 'mine') b.textContent = mineLabel;
-      if (b.dataset.w === 'partner') b.textContent = partnerLabel;
+      if (b.dataset.w === 'pairs') b.textContent = `Our ${count} Couple Photos`;
+      if (b.dataset.w === 'mine') b.textContent = `Swap Left (${mySelected.length}/4)`;
+      if (b.dataset.w === 'partner') b.textContent = `Swap Right (${partnerSelected.length}/4)`;
       b.classList.toggle('on', b.dataset.w === activePhotoTab);
     });
 
-    // Paired 4-slot summary bar
     const slots = q('#pairSlots');
     slots.innerHTML = Array.from({ length: stripCount }, (_, slot) => {
       const mIdx = mySelected[slot];
       const pIdx = partnerSelected[slot];
-      const activeIdx = activePhotoTab === 'mine' ? mIdx : pIdx;
-      const filled = activeIdx !== undefined;
+      const filled = mIdx !== undefined && pIdx !== undefined;
+      const label = filled
+        ? (mIdx === pIdx ? `Couple #${mIdx + 1}` : `L #${mIdx + 1} · R #${pIdx + 1}`)
+        : `L ${mIdx !== undefined ? `#${mIdx + 1}` : '—'} · R ${pIdx !== undefined ? `#${pIdx + 1}` : '—'}`;
       return `
-        <div class="pair-slot ${mIdx !== undefined && pIdx !== undefined ? 'filled' : ''}">
+        <div class="pair-slot ${filled ? 'filled' : ''}">
           <strong>Slot ${slot + 1}</strong>
-          <span>L: ${mIdx !== undefined ? `#${mIdx + 1}` : '—'} · R: ${pIdx !== undefined ? `#${pIdx + 1}` : '—'}</span>
-          ${filled ? `<button type="button" class="slot-remove" data-rm-slot="${slot}" title="Remove from slot ${slot + 1}">×</button>` : ''}
+          <span>${label}</span>
+          ${(mIdx !== undefined || pIdx !== undefined) ? `<button type="button" class="slot-remove" data-rm-slot="${slot}" title="Remove from slot ${slot + 1}">×</button>` : ''}
         </div>
       `;
     }).join('');
 
-    // Render 8-photo grid for active tab
-    if (activePhotoTab === 'mine') {
+    if (activePhotoTab === 'pairs') {
+      renderPairedThumbGrid(q('#pickThumbs'));
+    } else if (activePhotoTab === 'mine') {
       renderThumbGrid(q('#pickThumbs'), myShots, mySelected, 'mine', true);
     } else {
       renderThumbGrid(q('#pickThumbs'), partnerImages, partnerSelected, 'partner', false);
@@ -914,6 +1053,7 @@ export function couple(root) {
         renderReviewPicker();
         draw();
       } else {
+        renderTrayThumbs();
         maybeShowCombinedReview();
       }
     } catch (e) {
@@ -1096,6 +1236,16 @@ export function couple(root) {
           await downloadAndSetPartnerShot(Number(it.index), it.path);
         }
       }
+    });
+
+    ch.on('broadcast', { event: 'both-picks' }, ({ payload }) => {
+      if (dead || !pinVerified || !syncPicks || !payload) return;
+      // Mirror partner's perspective: their partnerSelected is OUR mySelected!
+      mySelected = cleanSelected(payload.partnerSelected, count);
+      partnerSelected = cleanSelected(payload.mySelected, partnerExpectedCount);
+      renderTrayThumbs();
+      if (inReview) renderReviewPicker();
+      draw();
     });
 
     ch.on('broadcast', { event: 'my-picks' }, ({ payload }) => {
@@ -2159,6 +2309,17 @@ export function couple(root) {
     flash = !flash;
     e.target.classList.toggle('on', flash);
     e.target.textContent = `⚡ Flash: ${flash ? 'On' : 'Off'}`;
+  };
+
+  q('#forceReviewBtn').onclick = () => {
+    const avail = partnerImages.map((im, i) => (im ? i : -1)).filter(i => i !== -1);
+    if (avail.length < stripCount) {
+      toast('Wait for at least 4 photos from your partner first.');
+      return;
+    }
+    partnerExpectedCount = avail.length;
+    partnerSelected = avail.slice(0, stripCount);
+    showCombinedReview();
   };
 
   q('#sendPackBtn').onclick = shareOrDownloadPack;
