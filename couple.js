@@ -1,7 +1,9 @@
 // =============================================
 // BOOTH PHOTOBOOTH - COUPLE.JS
-// LDR Couple Booth: Supabase Realtime Rooms + Async .booth Packs
-// Works reliably across Southern Leyte <-> Cebu, mobile data & iOS Messenger!
+// LDR Couple Booth (v4.6):
+//   - Capture 8 photos each (Supabase Realtime + Async .booth Packs)
+//   - Pick your favorite 4 for the 4-frame strip (Sync Together OR Choose Separately)
+//   - Works reliably across Southern Leyte <-> Cebu, mobile data & iOS Messenger!
 // =============================================
 
 import {
@@ -29,20 +31,20 @@ import {
   getCameraZoomRange,
   canvasToDataUrl,
   dataUrlToImage
-} from './core.js?v=45';
+} from './core.js?v=46';
 
 import {
   renderStrip,
   THEMES,
   FRAMES
-} from './strip.js?v=45';
+} from './strip.js?v=46';
 
 import {
   BACKDROPS,
   ensureSegmenter,
   isSegmenterReady,
   drawVideoWithBackdrop
-} from './backdrop.js?v=45';
+} from './backdrop.js?v=46';
 
 import {
   getVaultPassphrase,
@@ -50,11 +52,11 @@ import {
   uploadEncryptedRoomShot,
   downloadEncryptedRoomShot,
   deleteRoomShots
-} from './cloud.js?v=45';
+} from './cloud.js?v=46';
 
 import {
   sha256Hex
-} from './crypto.js?v=45';
+} from './crypto.js?v=46';
 
 const ERR = {
   NotAllowedError: 'Camera access is blocked. Allow camera access in your browser settings.',
@@ -67,7 +69,11 @@ const POSE_PROMPTS = [
   'Smile together!',
   'Make a half-heart!',
   'Funny face together!',
-  'Blow a kiss!'
+  'Peace signs!',
+  'Candid laugh!',
+  'Finger heart!',
+  'Blow a kiss!',
+  'Grand finale!'
 ];
 
 const THEME_COLORS = {
@@ -135,6 +141,21 @@ function canvasToBlob(canvas, maxSize = 960, quality = 0.90) {
   });
 }
 
+function cleanSelected(arr, maxLen) {
+  if (!Array.isArray(arr)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const raw of arr) {
+    const n = Number(raw);
+    if (Number.isInteger(n) && n >= 0 && n < maxLen && !seen.has(n)) {
+      seen.add(n);
+      out.push(n);
+      if (out.length === 4) break;
+    }
+  }
+  return out;
+}
+
 const esc = s => String(s || '').replace(/[&<>"]/g, c => ({
   '&': '&amp;',
   '<': '&lt;',
@@ -170,8 +191,11 @@ export function couple(root) {
   let exposureRequest = 0;
   let focusRequest = 0;
 
-  // Couple Realtime state
-  const count = 4;
+  // Capture 8 photos each, choose favorite 4 for the strip
+  const count = 8;
+  const stripCount = 4;
+  const ALL_INDICES = Array.from({ length: count }, (_, i) => i);
+
   const clientId = (crypto.randomUUID ? crypto.randomUUID() : String(Math.random())).slice(0, 8);
   let mode = 'idle'; // 'live-host' | 'live-join' | 'pack-send' | 'pack-finish'
   let myName = S.partnerName || '';
@@ -205,13 +229,21 @@ export function couple(root) {
     partnerFrameBusy = false;
   };
 
-  let myShots = Array(count).fill(null); // Canvas elements
-  let myShotPaths = Array(count).fill(''); // Private encrypted Supabase paths
-  let myDataUrls = []; // Used for Async .booth Pack mode
-  let partnerImages = Array(count).fill(null); // HTMLImageElement[]
+  let myShots = Array(count).fill(null);
+  let myShotPaths = Array(count).fill('');
+  let myDataUrls = [];
+  let partnerImages = Array(count).fill(null);
   let partnerObjectUrls = [];
   let partnerCount = 0;
-  let plan = [0, 1, 2, 3];
+  let partnerExpectedCount = count; // 8 normally, or 4 if importing a legacy .booth pack
+  let plan = [...ALL_INDICES];
+
+  // Photo picker state (choose 4 out of 8 — Sync Together or Separate!)
+  let mySelected = [0, 1, 2, 3];
+  let partnerSelected = [0, 1, 2, 3];
+  let syncPicks = true;
+  let activePhotoTab = 'mine'; // 'mine' | 'partner'
+  let inReview = false;
   let hasDispensed = false;
 
   const o = {
@@ -227,6 +259,8 @@ export function couple(root) {
   };
 
   const isLiveMode = () => mode === 'live-host' || mode === 'live-join';
+  const partnerComplete = () => partnerCount >= partnerExpectedCount;
+  const myComplete = () => myShots.every(Boolean);
 
   // =====================================
   // HTML TEMPLATE
@@ -238,7 +272,7 @@ export function couple(root) {
     <div id="cLobby" class="couple-lobby">
       <p class="eyebrow">Long-Distance Photobooth ♥</p>
       <h1 class="h1s">The Couple Booth</h1>
-      <p class="lead">Four photos from you, four from your partner — pose side-by-side live across Cebu &amp; Southern Leyte and print one keepsake strip.</p>
+      <p class="lead">Take 8 photos each, choose your favorite 4 (together or separately), and print one keepsake 4-frame strip — no matter how far apart you are.</p>
 
       ${invitedCode ? `
         <div class="local-tip">
@@ -247,7 +281,7 @@ export function couple(root) {
       ` : ''}
 
       <div class="card name-card">
-        <label for="myName">Your name (printed on the strip)</label>
+        <label for="myName">Your name (optional, for the room)</label>
         <input id="myName" maxlength="20" placeholder="e.g. Alex" value="${esc(myName)}">
         <label for="roomPin">Extra Room PIN (optional — leaves blank if using your shared account)</label>
         <input id="roomPin" type="password" maxlength="24" placeholder="Leave blank for instant connect">
@@ -258,7 +292,7 @@ export function couple(root) {
         <div class="card mode-card">
           <div class="mode-tag">Live Together</div>
           <h2>Private LDR Room</h2>
-          <p class="muted">Create a room and share the link. Both of you appear live side-by-side over encrypted Supabase Realtime (works on mobile data &amp; Messenger!).</p>
+          <p class="muted">Create a room and share the link. Both of you capture 8 photos live side-by-side over encrypted Supabase Realtime, then pick your best 4 together or separately.</p>
 
           <div class="seg mode-tabs" id="liveTabs">
             <button type="button" data-tab="create" class="${invitedCode ? '' : 'on'}">Create room</button>
@@ -297,20 +331,20 @@ export function couple(root) {
         <div class="card mode-card">
           <div class="mode-tag green">Any Time Zone</div>
           <h2>Send &amp; Finish Pack</h2>
-          <p class="muted">Partner asleep or busy? Take your 4 photos now, send a tiny <code>.booth</code> file over chat, and they add theirs later.</p>
+          <p class="muted">Partner asleep or busy? Take your 8 photos now, send a tiny <code>.booth</code> file over chat, and they add theirs to pick the best 4 each later.</p>
 
-          <button class="btn full-btn" type="button" id="packSendBtn">1. Shoot &amp; Send My 4 Photos</button>
+          <button class="btn full-btn" type="button" id="packSendBtn">1. Shoot &amp; Send My 8 Photos</button>
 
           <label class="pack-drop" for="packFile">
             <strong>2. Open Partner’s .booth Pack</strong>
-            <span>Tap to choose the file your partner sent</span>
+            <span>Supports 8-photo &amp; 4-photo .booth packs</span>
             <input id="packFile" type="file" accept=".booth,.json,application/json" hidden>
           </label>
         </div>
       </div>
     </div>
 
-    <!-- BOOTH STAGE (4 PHOTOS) -->
+    <!-- BOOTH STAGE (8 PHOTOS) -->
     <div id="cBoothWrap" class="solo" hidden>
       <div class="booth" id="booth">
         <i class="cur l"></i>
@@ -357,17 +391,20 @@ export function couple(root) {
           </div>
 
           <div class="ctrl">
+            <label>Photo session</label>
+            <p class="hint">Take 8 photos each, then choose your favorite 4 for your 4-frame couple strip!</p>
+
             <label>Camera zoom</label>
             <div class="row">
               <div class="seg" id="zoomSeg">
-                <button data-z="0.5" title="Ultra-wide">0.5×</button>
+                <button data-z="0.5" title="Wide-angle">0.5×</button>
                 <button data-z="1" class="on">1×</button>
                 <button data-z="1.4">1.4×</button>
                 <button data-z="2">2×</button>
               </div>
               <button class="ico" id="flip" title="Flip camera">⟲</button>
             </div>
-            <p class="hint" id="zoomHint">Camera zoom depends on your device.</p>
+            <p class="hint" id="zoomHint">0.5× works on both front &amp; back cameras.</p>
 
             <label>Camera lighting</label>
             <div class="brightness-panel">
@@ -415,25 +452,26 @@ export function couple(root) {
               <button type="button" data-c="10" class="${S.countdown === 10 ? 'on' : ''}">10 s</button>
             </div>
 
-            <button class="shutter" id="shutter" disabled>● START 4 PHOTOS</button>
+            <button class="shutter" id="shutter" disabled>● START 8 PHOTOS</button>
             <p class="hint" id="cdHint">${S.countdown}s countdown before every shot — plenty of time to pose!</p>
           </div>
         </div>
 
-        <!-- MY 4 SHOTS TRAY -->
+        <!-- MY 8 SHOTS TRAY (Pre-pick your favorite 4 while waiting!) -->
         <div id="tray" class="couple-tray" hidden>
-          <h2 id="trayTitle">Your 4 photos are ready!</h2>
-          <p class="muted" id="traySub">You can retake any photo before finalizing your keepsake strip.</p>
+          <h2 id="trayTitle">Your 8 photos are ready!</h2>
+          <p class="muted" id="traySub">Pre-pick your favorite 4 photos below while waiting for your partner.</p>
+          <p class="pick-meta" id="trayMeta">Selected 4 of 8</p>
           <div class="thumbs" id="myThumbs"></div>
 
           <div class="tray-actions" id="trayActions">
             <button class="btn" type="button" id="sendPackBtn" hidden>Send .booth Pack to Partner</button>
             <button class="btn ghost" type="button" id="exportBackupBtn">Export .booth Backup</button>
-            <button class="btn ghost" type="button" id="retakeAllMyBtn">Retake all 4</button>
+            <button class="btn ghost" type="button" id="retakeAllMyBtn">Retake all 8</button>
           </div>
         </div>
 
-        <!-- COMBINED 8-PHOTO STRIP REVIEW -->
+        <!-- COMBINED STRIP REVIEW (Choose best 4 of 8 each + customize!) -->
         <div class="review" id="review" hidden>
           <div class="rv-prev">
             <div class="strip-preview-label">YOUR COUPLE STRIP</div>
@@ -443,10 +481,26 @@ export function couple(root) {
                 <canvas id="sc" title="Click to view full size"></canvas>
               </div>
             </div>
-            <p class="hint">Tap the strip to inspect full size.</p>
+            <p class="hint" id="prevHint">Tap the strip to inspect full size.</p>
           </div>
 
           <div class="rv-ctl">
+            <label>Choose your 4 strip photos (from 8 captured)</label>
+            <div class="seg" id="pickModeSeg">
+              <button type="button" data-m="sync" class="on">Sync Picks Together ♥</button>
+              <button type="button" data-m="sep">Choose Separately</button>
+            </div>
+            <p class="hint" id="pickModeHint">Both phones see the same 4 chosen photos live when Sync is ON.</p>
+
+            <div class="pair-slots" id="pairSlots"></div>
+
+            <div class="seg pick-tabs" id="pickWhoSeg">
+              <button type="button" data-w="mine" class="on">My 8 Photos (4/4)</button>
+              <button type="button" data-w="partner">Partner’s 8 Photos (4/4)</button>
+            </div>
+
+            <div class="thumbs" id="pickThumbs"></div>
+
             <label>Strip layout</label>
             <div class="seg layout-seg" id="layoutSeg">
               <button type="button" data-l="duo" class="on">Together (Side-by-Side)</button>
@@ -519,7 +573,7 @@ export function couple(root) {
 
             <div class="actions wrap">
               <button class="btn ghost" type="button" id="syncStyleBtn" hidden>Sync design with partner</button>
-              <button class="btn ghost" type="button" id="again">Retake my photos</button>
+              <button class="btn ghost" type="button" id="again">Retake my 8 photos</button>
               <button class="btn" type="button" id="save">Save to Memories</button>
               <button class="btn brass" type="button" id="dl">Download</button>
               ${canShare() ? '<button class="btn ghost" type="button" id="sh">Share</button>' : ''}
@@ -552,8 +606,8 @@ export function couple(root) {
   function refreshShutterLabel() {
     if (busy) return;
     shutter.textContent = (isLiveMode() && connected)
-      ? '● SHOOT TOGETHER (4 PHOTOS)'
-      : '● START 4 PHOTOS';
+      ? '● SHOOT TOGETHER (8 PHOTOS)'
+      : '● START 8 PHOTOS';
   }
 
   function makeDots() {
@@ -609,7 +663,7 @@ export function couple(root) {
   }
 
   function getInviteUrl() {
-    return `${location.origin}${location.pathname}?v=45#/couple?room=${roomCode}`;
+    return `${location.origin}${location.pathname}?v=46#/couple?room=${roomCode}`;
   }
 
   async function copyText(text, okMsg) {
@@ -665,13 +719,13 @@ export function couple(root) {
       copyBtn.hidden = true;
       recBtn.hidden = true;
       dot.className = 'status-dot pack';
-      txt.textContent = 'Pack mode · Shoot 4 photos to send to your partner';
+      txt.textContent = 'Pack mode · Shoot 8 photos to send to your partner';
       if (syncBtn) syncBtn.hidden = true;
     } else if (mode === 'pack-finish') {
       copyBtn.hidden = true;
       recBtn.hidden = true;
       dot.className = 'status-dot ok';
-      txt.textContent = `4 photos from ${partnerName || 'Partner'} loaded ♥`;
+      txt.textContent = `${partnerCount} photos from ${partnerName || 'Partner'} loaded ♥`;
       if (syncBtn) syncBtn.hidden = true;
     }
 
@@ -692,6 +746,151 @@ export function couple(root) {
   }
 
   // =====================================
+  // 8 -> 4 PHOTO PICKER (SYNC OR SEPARATE)
+  // =====================================
+
+  function togglePick(who, photoIndex) {
+    const arr = who === 'mine' ? mySelected : partnerSelected;
+    const pos = arr.indexOf(photoIndex);
+
+    if (pos !== -1) {
+      arr.splice(pos, 1);
+    } else {
+      if (arr.length >= stripCount) {
+        toast('Each side has 4 slots. Remove one photo before adding another.');
+        return;
+      }
+      arr.push(photoIndex);
+    }
+
+    if (syncPicks && isLiveMode() && connected) {
+      if (who === 'mine') bcast('my-picks', { selected: mySelected });
+      else bcast('partner-picks', { selected: partnerSelected });
+    }
+
+    renderTrayThumbs();
+    renderReviewPicker();
+    draw();
+  }
+
+  function removePickSlot(who, slotIdx) {
+    const arr = who === 'mine' ? mySelected : partnerSelected;
+    if (slotIdx < 0 || slotIdx >= arr.length) return;
+    arr.splice(slotIdx, 1);
+
+    if (syncPicks && isLiveMode() && connected) {
+      if (who === 'mine') bcast('my-picks', { selected: mySelected });
+      else bcast('partner-picks', { selected: partnerSelected });
+    }
+
+    renderTrayThumbs();
+    renderReviewPicker();
+    draw();
+  }
+
+  function renderThumbGrid(container, images, selectedArr, who, allowRetake) {
+    if (!container) return;
+    container.innerHTML = '';
+
+    images.forEach((photo, i) => {
+      if (!photo) return;
+      const order = selectedArr.indexOf(i);
+
+      const fig = document.createElement('figure');
+      fig.className = `photo-choice${order !== -1 ? ' selected' : ''}`;
+
+      const t = document.createElement('canvas');
+      t.width = 200;
+      t.height = 200;
+      const tctx = t.getContext('2d');
+      const iw = photo.naturalWidth || photo.width;
+      const ih = photo.naturalHeight || photo.height;
+      const scale = Math.max(200 / iw, 200 / ih);
+      const sw = 200 / scale;
+      const sh = 200 / scale;
+      tctx.drawImage(photo, (iw - sw) / 2, (ih - sh) / 2, sw, sh, 0, 0, 200, 200);
+
+      const cap = document.createElement('figcaption');
+      cap.textContent = `Photo ${i + 1}`;
+
+      const choose = document.createElement('button');
+      choose.type = 'button';
+      choose.className = 'choose-photo';
+      choose.textContent = order === -1 ? 'Add to strip' : `Slot ${order + 1} · Remove`;
+      choose.onclick = () => togglePick(who, i);
+
+      fig.append(t, cap, choose);
+
+      if (allowRetake) {
+        const ret = document.createElement('button');
+        ret.type = 'button';
+        ret.className = 'retake-photo';
+        ret.textContent = 'Retake';
+        ret.onclick = () => retakeMy([i]);
+        fig.append(ret);
+      }
+
+      container.append(fig);
+    });
+  }
+
+  function renderTrayThumbs() {
+    const tray = q('#tray');
+    if (!tray || tray.hidden) return;
+    const meta = q('#trayMeta');
+    if (meta) {
+      meta.textContent = mySelected.length === stripCount
+        ? `Ready! ${mySelected.length} of ${stripCount} photos picked for the strip.`
+        : `Selected ${mySelected.length} of ${stripCount} — pick ${stripCount - mySelected.length} more.`;
+    }
+    renderThumbGrid(q('#myThumbs'), myShots, mySelected, 'mine', true);
+  }
+
+  function renderReviewPicker() {
+    if (!inReview) return;
+
+    // Mode toggle
+    [...q('#pickModeSeg').children].forEach(b => {
+      b.classList.toggle('on', (b.dataset.m === 'sync') === syncPicks);
+    });
+    q('#pickModeHint').textContent = syncPicks
+      ? 'Both phones stay synced on the same 4 chosen photos live ♥'
+      : 'Independent mode — pick your own favorite 4 photos without affecting your partner’s screen.';
+
+    // Tab labels & active state
+    const mineLabel = `My ${count} Photos (${mySelected.length}/${stripCount})`;
+    const partnerLabel = `${partnerName ? `${partnerName}’s` : 'Partner’s'} ${partnerExpectedCount} (${partnerSelected.length}/${stripCount})`;
+    [...q('#pickWhoSeg').children].forEach(b => {
+      if (b.dataset.w === 'mine') b.textContent = mineLabel;
+      if (b.dataset.w === 'partner') b.textContent = partnerLabel;
+      b.classList.toggle('on', b.dataset.w === activePhotoTab);
+    });
+
+    // Paired 4-slot summary bar
+    const slots = q('#pairSlots');
+    slots.innerHTML = Array.from({ length: stripCount }, (_, slot) => {
+      const mIdx = mySelected[slot];
+      const pIdx = partnerSelected[slot];
+      const activeIdx = activePhotoTab === 'mine' ? mIdx : pIdx;
+      const filled = activeIdx !== undefined;
+      return `
+        <div class="pair-slot ${mIdx !== undefined && pIdx !== undefined ? 'filled' : ''}">
+          <strong>Slot ${slot + 1}</strong>
+          <span>L: ${mIdx !== undefined ? `#${mIdx + 1}` : '—'} · R: ${pIdx !== undefined ? `#${pIdx + 1}` : '—'}</span>
+          ${filled ? `<button type="button" class="slot-remove" data-rm-slot="${slot}" title="Remove from slot ${slot + 1}">×</button>` : ''}
+        </div>
+      `;
+    }).join('');
+
+    // Render 8-photo grid for active tab
+    if (activePhotoTab === 'mine') {
+      renderThumbGrid(q('#pickThumbs'), myShots, mySelected, 'mine', true);
+    } else {
+      renderThumbGrid(q('#pickThumbs'), partnerImages, partnerSelected, 'partner', false);
+    }
+  }
+
+  // =====================================
   // SUPABASE REALTIME ROOM CONNECTION
   // =====================================
 
@@ -706,11 +905,17 @@ export function couple(root) {
       if (dead) return;
       partnerImages[index] = img;
       partnerCount = partnerImages.filter(Boolean).length;
-      partnerProgress = partnerCount === count
-        ? '4 photos received ♥'
+      partnerProgress = partnerComplete()
+        ? `${partnerCount} photos received ♥`
         : `Photo ${partnerCount} of ${count} received`;
       updateStatusUI();
-      maybeShowCombinedReview();
+
+      if (inReview) {
+        renderReviewPicker();
+        draw();
+      } else {
+        maybeShowCombinedReview();
+      }
     } catch (e) {
       console.warn('Could not download partner shot', index, e);
     }
@@ -741,15 +946,16 @@ export function couple(root) {
       helloTimer = null;
       partnerProgress = roomPin ? 'Verifying Room PIN…' : 'Live & connected! ♥';
       toast(`Connected with ${partnerName || 'your partner'}! ♥`);
-      if (roomPin) {
-        bcast('pin-auth', { proof: roomPinHash });
-      }
-      bcast('hello', { name: myName || 'Partner' });
+      if (roomPin) bcast('pin-auth', { proof: roomPinHash });
+      bcast('hello', { name: myName || 'Partner', needAck: false });
       const existing = myShotPaths
         .map((path, index) => (path ? { index, path } : null))
         .filter(Boolean);
       if (existing.length) {
         bcast('shots-list', { name: myName || 'Partner', items: existing });
+      }
+      if (syncPicks) {
+        bcast('my-picks', { selected: mySelected });
       }
       updateStatusUI();
       draw();
@@ -821,11 +1027,15 @@ export function couple(root) {
         if (existing.length) {
           bcast('shots-list', { name: myName || 'Partner', items: existing });
         }
+        if (syncPicks) {
+          bcast('my-picks', { selected: mySelected });
+        }
       }
-      partnerProgress = partnerCount === count
-        ? '4 photos ready ♥'
+      partnerProgress = partnerComplete()
+        ? `${partnerCount} photos ready ♥`
         : (Date.now() - lastPartnerFrameAt < 4000 ? 'Live camera connected ♥' : 'Live & connected! ♥');
       updateStatusUI();
+      if (inReview) renderReviewPicker();
       draw();
     });
 
@@ -849,8 +1059,8 @@ export function couple(root) {
       if (dead || !pinVerified || !payload) return;
       if (ready && !busy) {
         const cdSec = Math.max(2, Math.min(15, Number(payload.countdown) || cfg.get().countdown));
-        toast(`${partnerName || 'Your partner'} started the countdown! Pose together! ♥`);
-        capture([0, 1, 2, 3], true, cdSec);
+        toast(`${partnerName || 'Your partner'} started the 8-photo countdown! Pose! ♥`);
+        capture(ALL_INDICES, true, cdSec);
       } else if (!ready) {
         toast('Start your camera to shoot together! ♥');
       }
@@ -888,6 +1098,21 @@ export function couple(root) {
       }
     });
 
+    ch.on('broadcast', { event: 'my-picks' }, ({ payload }) => {
+      if (dead || !pinVerified || !syncPicks || !payload) return;
+      partnerSelected = cleanSelected(payload.selected, partnerExpectedCount);
+      if (inReview) renderReviewPicker();
+      draw();
+    });
+
+    ch.on('broadcast', { event: 'partner-picks' }, ({ payload }) => {
+      if (dead || !pinVerified || !syncPicks || !payload) return;
+      mySelected = cleanSelected(payload.selected, count);
+      renderTrayThumbs();
+      if (inReview) renderReviewPicker();
+      draw();
+    });
+
     ch.on('broadcast', { event: 'style' }, ({ payload }) => {
       if (dead || !pinVerified || !payload?.options) return;
       Object.assign(o, payload.options);
@@ -907,11 +1132,7 @@ export function couple(root) {
         if (status === 'SUBSCRIBED') {
           clearTimeout(timer);
           try {
-            await ch.track({
-              clientId,
-              name: myName || 'Partner',
-              ts: Date.now()
-            });
+            await ch.track({ clientId, name: myName || 'Partner', ts: Date.now() });
           } catch {}
           partnerProgress = 'Waiting for partner to join…';
           updateStatusUI();
@@ -948,6 +1169,7 @@ export function couple(root) {
 
     try {
       mode = 'live-host';
+      partnerExpectedCount = count;
       const code = makeRoomCode();
       q('#hostCode').textContent = code;
       await connectLiveRoom(code);
@@ -980,6 +1202,7 @@ export function couple(root) {
 
     try {
       mode = 'live-join';
+      partnerExpectedCount = count;
       await connectLiveRoom(code);
       if (dead) return;
       enterBoothStage();
@@ -991,20 +1214,20 @@ export function couple(root) {
   }
 
   // =====================================
-  // PACK EXPORT (ASYNC MODE)
+  // PACK EXPORT (ASYNC MODE — 8 PHOTOS)
   // =====================================
 
   async function shareOrDownloadPack() {
     const urls = myDataUrls.length === count
       ? myDataUrls
       : myShots.filter(Boolean).map(c => canvasToDataUrl(c, 960, 0.88));
-    if (urls.length !== count) {
-      toast('Finish all 4 photos first.');
+    if (urls.length < stripCount) {
+      toast('Take your photos first.');
       return;
     }
     const safeName = (myName || 'partner').toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 16) || 'partner';
     const filename = `booth-couple-${safeName}-${today()}.booth`;
-    const payload = { version: 1, name: (myName || 'Partner').trim(), date: today(), shots: urls };
+    const payload = { version: 2, name: (myName || 'Partner').trim(), date: today(), shots: urls };
     const blob = new Blob([JSON.stringify(payload)], { type: 'application/json' });
 
     if (navigator.share) {
@@ -1013,8 +1236,8 @@ export function couple(root) {
         if (!navigator.canShare || navigator.canShare({ files: [file] })) {
           await navigator.share({
             files: [file],
-            title: 'BOOTH Couple Pack',
-            text: 'Open this in BOOTH Couple Booth to add your 4 photos! ♥'
+            title: 'BOOTH Couple Pack (8 Photos)',
+            text: 'Open this in BOOTH Couple Booth to add your 8 photos and choose your best 4! ♥'
           });
           return;
         }
@@ -1079,11 +1302,16 @@ export function couple(root) {
     q('#joinRoomBtn').disabled = false;
     q('#joinStatus').hidden = true;
     mode = 'idle';
+    inReview = false;
     myShots = Array(count).fill(null);
     myShotPaths = Array(count).fill('');
     myDataUrls = [];
+    mySelected = [0, 1, 2, 3];
     partnerImages = Array(count).fill(null);
+    partnerSelected = [0, 1, 2, 3];
     partnerCount = 0;
+    partnerExpectedCount = count;
+    plan = [...ALL_INDICES];
     hasDispensed = false;
     setLamp('ready', 'READY');
   };
@@ -1094,6 +1322,7 @@ export function couple(root) {
     mode = 'pack-send';
     partnerImages = Array(count).fill(null);
     partnerCount = 0;
+    partnerExpectedCount = count;
     enterBoothStage();
   };
 
@@ -1103,16 +1332,20 @@ export function couple(root) {
     try {
       const text = await file.text();
       const json = JSON.parse(text);
-      if (!json || !Array.isArray(json.shots) || json.shots.length !== count) {
-        throw new Error('This file does not contain 4 valid couple booth photos.');
+      if (!json || !Array.isArray(json.shots) || (json.shots.length !== 8 && json.shots.length !== 4)) {
+        throw new Error('This file must contain 8 (or 4 legacy) valid couple booth photos.');
       }
-      partnerImages = await Promise.all(json.shots.map(src => dataUrlToImage(src)));
-      partnerCount = partnerImages.filter(Boolean).length;
+      const loaded = await Promise.all(json.shots.map(src => dataUrlToImage(src)));
+      partnerImages = Array(count).fill(null);
+      loaded.forEach((img, i) => { partnerImages[i] = img; });
+      partnerCount = loaded.length;
+      partnerExpectedCount = loaded.length;
+      partnerSelected = [0, 1, 2, 3];
       partnerName = String(json.name || 'Partner').trim().slice(0, 20);
       myName = q('#myName').value.trim();
       cfg.set({ partnerName: myName });
       mode = 'pack-finish';
-      toast(`Loaded 4 photos from ${partnerName}! Now take yours ♥`);
+      toast(`Loaded ${loaded.length} photos from ${partnerName}! Now take your 8 ♥`);
       enterBoothStage();
     } catch (err) {
       toast(err.message || 'Could not open that .booth pack.');
@@ -1126,6 +1359,7 @@ export function couple(root) {
   // =====================================
 
   function enterBoothStage() {
+    inReview = false;
     q('#cLobby').hidden = true;
     q('#cBoothWrap').hidden = false;
     q('#stage').hidden = false;
@@ -1153,73 +1387,52 @@ export function couple(root) {
 
   function showTray() {
     stopCamera();
+    inReview = false;
     q('#stage').hidden = true;
     q('#review').hidden = true;
     q('#tray').hidden = false;
     q('#booth').classList.remove('wide');
     setLamp('developing', 'WAITING');
 
-    const thumbs = q('#myThumbs');
-    thumbs.innerHTML = '';
-
-    myShots.forEach((canvas, i) => {
-      if (!canvas) return;
-      const fig = document.createElement('figure');
-      fig.className = 'photo-choice';
-      const t = document.createElement('canvas');
-      t.width = 200;
-      t.height = 200;
-      t.getContext('2d').drawImage(canvas, 0, 0, 200, 200);
-      const cap = document.createElement('figcaption');
-      cap.textContent = `Photo ${i + 1}`;
-      const ret = document.createElement('button');
-      ret.type = 'button';
-      ret.className = 'retake-photo';
-      ret.textContent = 'Retake';
-      ret.onclick = () => retakeMy([i]);
-      fig.append(t, cap, ret);
-      thumbs.append(fig);
-    });
-
     if (mode === 'pack-send') {
-      q('#trayTitle').textContent = 'Your 4 photos are ready to send!';
-      q('#traySub').textContent = 'Send this tiny .booth pack to your partner. When they open it and take their 4 photos, both sets combine into one strip.';
+      q('#trayTitle').textContent = 'Your 8 photos are ready to send!';
+      q('#traySub').textContent = 'Send this .booth pack to your partner. When they add theirs, you’ll choose the best 4 from each!';
       q('#sendPackBtn').hidden = false;
       q('#exportBackupBtn').hidden = true;
     } else {
       q('#trayTitle').textContent = connected
-        ? `Sent securely to ${partnerName || 'your partner'}!`
-        : 'Your 4 photos are ready!';
+        ? `Sent all 8 securely to ${partnerName || 'your partner'}!`
+        : 'Your 8 photos are ready!';
       q('#traySub').textContent = connected
-        ? 'Waiting for your partner to finish their 4 shots. Your combined strip prints automatically!'
+        ? 'Pre-pick your favorite 4 photos below while waiting for your partner to finish their 8.'
         : 'Share the invite link so your partner can join — or export a .booth backup.';
       q('#sendPackBtn').hidden = true;
       q('#exportBackupBtn').hidden = false;
     }
+
+    renderTrayThumbs();
   }
 
   function maybeShowCombinedReview() {
-    if (
-      myShots.every(Boolean) &&
-      partnerImages.length === count &&
-      partnerImages.every(Boolean)
-    ) {
+    if (myComplete() && partnerComplete()) {
       showCombinedReview();
     }
   }
 
   function showCombinedReview() {
     stopCamera();
+    inReview = true;
     q('#stage').hidden = true;
     q('#tray').hidden = true;
     q('#review').hidden = false;
     q('#booth').classList.add('wide');
-    setLamp('ready', 'PRINTED');
+    setLamp('ready', 'PICK 4');
 
     q('#nameA').value = myName || '';
     q('#nameB').value = partnerName || '';
 
     syncReviewControls();
+    renderReviewPicker();
     draw(true);
 
     if (!hasDispensed) {
@@ -1377,7 +1590,6 @@ export function couple(root) {
 
   async function detectCameraInfo() {
     try {
-      // Keep 0.5x always enabled on BOTH front & back cameras!
       q('#zoomSeg [data-z="0.5"]').disabled = false;
       const res = getCameraResolution(stream);
       const track = stream?.getVideoTracks?.()[0];
@@ -1429,7 +1641,6 @@ export function couple(root) {
     ctx.clip();
 
     if (safeZ < 1) {
-      // Full-sensor wide 0.5x view with soft blurred ambient fill
       const cScale = Math.max(dw / vw, dh / vh);
       const csw = dw / cScale;
       const csh = dh / cScale;
@@ -1504,7 +1715,6 @@ export function couple(root) {
 
     const renderZoom = (zoom === 0.5 && (hardwareWideLens || hardwareZoomApplied)) ? 1 : zoom;
 
-    // Left half: YOU (with optional AI virtual booth backdrop)
     if (backdrop !== 'none' && isSegmenterReady()) {
       drawVideoWithBackdrop(pctx, v, 0, 0, half, h, {
         backdrop,
@@ -1522,7 +1732,7 @@ export function couple(root) {
     }
     applyBrightnessRect(pctx, 0, 0, half, h);
 
-    // Send live mirrored frame to partner over Supabase Realtime (~5.5 FPS, works on iOS Messenger!)
+    // Send live mirrored frame over Supabase Realtime (~5.5 FPS)
     if (connected && channel && pinVerified && now - lastFrameSent >= 180) {
       lastFrameSent = now;
       try {
@@ -1532,9 +1742,7 @@ export function couple(root) {
       } catch {}
     }
 
-    // Right half: PARTNER LIVE (Cebu <-> Southern Leyte)
     const partnerFresh = partnerLiveReady && (Date.now() - lastPartnerFrameAt < 4500);
-    // Subtle LIVE badge cleanly in top-right corner
     if (partnerFresh) {
       pctx.save();
       pctx.beginPath();
@@ -1595,7 +1803,7 @@ export function couple(root) {
       pctx.restore();
     }
 
-    // Center brass divider + heart pill placed cleanly BELOW shot dots (y = 54)
+    // Center brass divider + heart pill cleanly BELOW shot dots (y = 54)
     pctx.save();
     pctx.strokeStyle = 'rgba(217,164,65,.85)';
     pctx.lineWidth = 3;
@@ -1704,11 +1912,13 @@ export function couple(root) {
     const myRun = ++run;
     const ok = () => run === myRun && !dead;
     const cdSec = countdownOverride || cfg.get().countdown;
+    const isFull = indices.length === count;
 
-    if (indices.length === count) {
+    if (isFull) {
       myShots = Array(count).fill(null);
       myShotPaths = Array(count).fill('');
       myDataUrls = [];
+      mySelected = [0, 1, 2, 3];
       paintDots();
     }
 
@@ -1755,20 +1965,17 @@ export function couple(root) {
         await Promise.allSettled(uploadTasks);
       }
 
-      myDataUrls = myShots.map(c => canvasToDataUrl(c, 960, 0.88));
-      plan = [0, 1, 2, 3];
+      myDataUrls = myShots.filter(Boolean).map(c => canvasToDataUrl(c, 960, 0.88));
+      plan = [...ALL_INDICES];
 
       if (isLiveMode()) {
-        bcast('progress', { text: '4 photos finished! ♥' });
+        bcast('progress', { text: isFull ? '8 photos finished! ♥' : 'Retake updated! ♥' });
         const items = myShotPaths.map((path, index) => (path ? { index, path } : null)).filter(Boolean);
         bcast('shots-list', { name: myName || 'Partner', items });
+        if (syncPicks) bcast('my-picks', { selected: mySelected });
       }
 
-      if (
-        myShots.every(Boolean) &&
-        partnerImages.length === count &&
-        partnerImages.every(Boolean)
-      ) {
+      if (myComplete() && partnerComplete()) {
         showCombinedReview();
       } else {
         showTray();
@@ -1787,6 +1994,7 @@ export function couple(root) {
   function retakeMy(indices) {
     if (busy) return;
     plan = indices;
+    inReview = false;
     q('#review').hidden = true;
     q('#tray').hidden = true;
     q('#stage').hidden = false;
@@ -1797,7 +2005,9 @@ export function couple(root) {
     q('#booth').classList.remove('wide');
     startCamera().then(() => {
       if (ready && !dead) {
-        shutter.textContent = `● RETAKE PHOTO ${indices.map(i => i + 1).join(', ')}`;
+        shutter.textContent = indices.length === count
+          ? ((isLiveMode() && connected) ? '● SHOOT TOGETHER (8 PHOTOS)' : '● START 8 PHOTOS')
+          : `● RETAKE PHOTO ${indices.map(i => i + 1).join(', ')}`;
       }
     });
   }
@@ -1837,7 +2047,6 @@ export function couple(root) {
     const z = Number(b.dataset.z);
 
     if (z === 0.5) {
-      // Priority 1: optical hardware ultra-wide zoom range if supported
       const range = stream ? getCameraZoomRange(stream) : null;
       if (range && Number(range.min) <= 0.75) {
         const applied = await setCameraZoom(stream, range.min);
@@ -1852,7 +2061,6 @@ export function couple(root) {
         }
       }
 
-      // Priority 2: dedicated rear ultra-wide camera lens if available
       if (facing === 'environment') {
         try {
           await openWideCamera();
@@ -1866,7 +2074,6 @@ export function couple(root) {
         } catch {}
       }
 
-      // Priority 3: full-sensor wide-angle 0.5x (works on EVERY front & back camera!)
       zoom = 0.5;
       hardwareWideLens = false;
       hardwareZoomApplied = false;
@@ -1956,14 +2163,46 @@ export function couple(root) {
 
   q('#sendPackBtn').onclick = shareOrDownloadPack;
   q('#exportBackupBtn').onclick = shareOrDownloadPack;
-  q('#retakeAllMyBtn').onclick = () => retakeMy([0, 1, 2, 3]);
+  q('#retakeAllMyBtn').onclick = () => retakeMy([...ALL_INDICES]);
 
   // =====================================
   // COMBINED STRIP REVIEW & CUSTOMIZER
   // =====================================
 
+  q('#pickModeSeg').onclick = e => {
+    const b = e.target.closest('button[data-m]');
+    if (!b) return;
+    syncPicks = b.dataset.m === 'sync';
+    if (syncPicks && isLiveMode() && connected) {
+      bcast('my-picks', { selected: mySelected });
+      toast('Syncing picks with your partner! ♥');
+    } else if (!syncPicks) {
+      toast('Independent mode — choose your own favorite 4!');
+    }
+    renderReviewPicker();
+  };
+
+  q('#pickWhoSeg').onclick = e => {
+    const b = e.target.closest('button[data-w]');
+    if (!b) return;
+    activePhotoTab = b.dataset.w;
+    renderReviewPicker();
+  };
+
+  q('#pairSlots').onclick = e => {
+    const b = e.target.closest('[data-rm-slot]');
+    if (!b) return;
+    removePickSlot(activePhotoTab, Number(b.dataset.rmSlot));
+  };
+
   function getCombinedImgs() {
-    return [...myShots, ...partnerImages];
+    if (mySelected.length !== stripCount || partnerSelected.length !== stripCount) {
+      return [];
+    }
+    const mine = mySelected.map(i => myShots[i]);
+    const theirs = partnerSelected.map(i => partnerImages[i]);
+    const all = [...mine, ...theirs];
+    return all.every(Boolean) ? all : [];
   }
 
   function getStripOptions() {
@@ -1992,9 +2231,20 @@ export function couple(root) {
     drawQ = requestAnimationFrame(() => {
       drawQ = 0;
       if (dead) return;
-      const imgs = getCombinedImgs();
-      if (imgs.length !== 8 || imgs.some(x => !x)) return;
       const cv = q('#sc');
+      const imgs = getCombinedImgs();
+      const hint = q('#prevHint');
+      if (imgs.length !== 8) {
+        const ctx = cv.getContext('2d');
+        ctx.clearRect(0, 0, cv.width, cv.height);
+        cv.width = 1;
+        cv.height = 1;
+        if (hint) {
+          hint.textContent = `Pick 4 from your photos (${mySelected.length}/4) & 4 from partner’s (${partnerSelected.length}/4) to preview your strip.`;
+        }
+        return;
+      }
+      if (hint) hint.textContent = 'Tap the strip to inspect full size.';
       renderStrip(cv, imgs, getStripOptions());
       if (animate) {
         cv.classList.remove('dispensing');
@@ -2052,18 +2302,20 @@ export function couple(root) {
   q('#syncStyleBtn').onclick = () => {
     if (connected && channel) {
       bcast('style', { options: { ...o } });
-      toast('Synced design with your partner! ♥');
+      bcast('my-picks', { selected: mySelected });
+      bcast('partner-picks', { selected: partnerSelected });
+      toast('Synced design & picks with your partner! ♥');
     } else {
       toast('Partner is not currently connected.');
     }
   };
 
-  q('#again').onclick = () => retakeMy([0, 1, 2, 3]);
+  q('#again').onclick = () => retakeMy([...ALL_INDICES]);
 
   const toBlob = () => new Promise((resolve, reject) => {
     const imgs = getCombinedImgs();
-    if (imgs.length !== 8 || imgs.some(x => !x)) {
-      reject(new Error('All 8 photos are needed to create the strip.'));
+    if (imgs.length !== 8) {
+      reject(new Error('Pick 4 from your photos and 4 from your partner’s first.'));
       return;
     }
     const cv = q('#sc');
@@ -2089,15 +2341,13 @@ export function couple(root) {
     const btn = q('#save');
     btn.disabled = true;
     try {
-      const names = [
-        (q('#nameA')?.value || myName || 'You').trim(),
-        (q('#nameB')?.value || partnerName || 'Partner').trim()
-      ];
+      const a = (q('#nameA')?.value || '').trim();
+      const b = (q('#nameB')?.value || '').trim();
       const res = await mem.add({
         id: crypto.randomUUID(),
         ts: Date.now(),
         kind: 'couple',
-        names,
+        names: (a || b) ? [a, b] : [],
         caption: o.caption.trim(),
         date: o.date,
         blob: await toBlob()

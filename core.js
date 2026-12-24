@@ -15,7 +15,7 @@ import {
   uploadStripToCloud,
   fetchCloudMemories,
   deleteCloudMemory
-} from './cloud.js?v=45';
+} from './cloud.js?v=46';
 
 export const $ = (s, r = document) =>
   r.querySelector(s);

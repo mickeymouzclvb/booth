@@ -1003,6 +1003,63 @@ body.locked #burger {
   box-shadow: 0 0 18px rgba(166,48,58,.35);
 }
 
+/* COUPLE 8 -> 4 PHOTO PICKER */
+
+.pair-slots {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin: 10px 0 12px;
+}
+
+.pair-slot {
+  position: relative;
+  min-width: 0;
+  padding: 24px 6px 10px;
+  border-radius: 10px;
+  border: 1px dashed rgba(217,164,65,.45);
+  background: rgba(36,26,20,.5);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11px;
+}
+
+.pair-slot.filled {
+  border-style: solid;
+  border-color: var(--brass);
+  background: rgba(217,164,65,.11);
+}
+
+.pair-slot strong {
+  color: var(--brass);
+  font: 700 11px var(--display);
+  letter-spacing: .8px;
+}
+
+.pair-slot span {
+  color: var(--cream);
+  font-size: 10px;
+}
+
+.pick-tabs {
+  margin: 4px 0 12px;
+}
+
+.pick-meta {
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: var(--brass);
+  font-weight: 600;
+}
+
+@media (max-width: 560px) {
+  .pair-slots {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 .mem-filter {
   max-width: 340px;
   margin-bottom: 14px;
