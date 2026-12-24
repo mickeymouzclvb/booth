@@ -1,7 +1,7 @@
 // =============================================
 // BOOTH PHOTOBOOTH - COUPLE.JS
-// LDR Couple Booth: Live WebRTC Rooms + Async .booth Packs
-// 4 photos each -> Combined 8-photo keepsake strip
+// LDR Couple Booth: Supabase Realtime Rooms + Async .booth Packs
+// Works reliably across Southern Leyte <-> Cebu, mobile data & iOS Messenger!
 // =============================================
 
 import {
@@ -43,12 +43,14 @@ import {
 } from './backdrop.js';
 
 import {
-  getVaultPassphrase
+  getVaultPassphrase,
+  getRealtimeClient,
+  uploadEncryptedRoomShot,
+  downloadEncryptedRoomShot,
+  deleteRoomShots
 } from './cloud.js';
 
 import {
-  encryptText,
-  decryptText,
   sha256Hex
 } from './crypto.js';
 
@@ -89,7 +91,6 @@ const THEME_COLORS = {
 };
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-const PEER_PREFIX = 'booth-ldr-v1-';
 
 function makeRoomCode() {
   let out = '';
@@ -108,45 +109,28 @@ function getHashRoom() {
   return (params.get('room') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
 }
 
-function loadPeerJS() {
-  if (window.Peer) return Promise.resolve(window.Peer);
+function canvasToBlob(canvas, maxSize = 960, quality = 0.90) {
+  return new Promise((resolve, reject) => {
+    const w = canvas.width || 1;
+    const h = canvas.height || 1;
+    const scale = Math.min(1, maxSize / Math.max(w, h));
+    const tw = Math.max(1, Math.round(w * scale));
+    const th = Math.max(1, Math.round(h * scale));
 
-  const urls = [
-    'https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js',
-    'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js'
-  ];
+    const tmp = document.createElement('canvas');
+    tmp.width = tw;
+    tmp.height = th;
+    const tctx = tmp.getContext('2d');
+    tctx.imageSmoothingEnabled = true;
+    tctx.imageSmoothingQuality = 'high';
+    tctx.drawImage(canvas, 0, 0, tw, th);
 
-  const tryLoad = (idx) => new Promise((resolve, reject) => {
-    if (idx >= urls.length) {
-      reject(new Error('Could not load live room service. Try the Send & Finish Pack mode instead.'));
-      return;
-    }
-
-    const script = document.createElement('script');
-    script.src = urls[idx];
-    script.async = true;
-
-    const timer = setTimeout(() => {
-      script.remove();
-      tryLoad(idx + 1).then(resolve, reject);
-    }, 10000);
-
-    script.onload = () => {
-      clearTimeout(timer);
-      if (window.Peer) resolve(window.Peer);
-      else tryLoad(idx + 1).then(resolve, reject);
-    };
-
-    script.onerror = () => {
-      clearTimeout(timer);
-      script.remove();
-      tryLoad(idx + 1).then(resolve, reject);
-    };
-
-    document.head.appendChild(script);
+    tmp.toBlob(
+      b => b ? resolve(b) : reject(new Error('Could not encode photo.')),
+      'image/jpeg',
+      quality
+    );
   });
-
-  return tryLoad(0);
 }
 
 const esc = s => String(s || '').replace(/[&<>"]/g, c => ({
@@ -159,12 +143,12 @@ const esc = s => String(s || '').replace(/[&<>"]/g, c => ({
 export function couple(root) {
   const S = cfg.get();
   const invitedCode = getHashRoom();
-  const isLocal = location.hostname === 'localhost' || location.hostname === '127.0.0.1';
 
   // Camera & capture state
   let stream = null;
   let raf = 0;
   let last = 0;
+  let lastFrameSent = 0;
   let run = 0;
   let busy = false;
   let ready = false;
@@ -182,29 +166,45 @@ export function couple(root) {
   let exposureRequest = 0;
   let focusRequest = 0;
 
-  // Couple state
+  // Couple Realtime state
   const count = 4;
+  const clientId = (crypto.randomUUID ? crypto.randomUUID() : String(Math.random())).slice(0, 8);
   let mode = 'idle'; // 'live-host' | 'live-join' | 'pack-send' | 'pack-finish'
   let myName = S.partnerName || '';
   let partnerName = '';
   let roomCode = '';
-  let peer = null;
-  let conn = null;
-  let mediaCall = null;
-  let pendingCall = null;
-  let remoteStream = null;
-  let outCanvas = null;
-  let outCtx = null;
-  let outStream = null;
+  let rtClientRef = null;
+  let channel = null;
   let connected = false;
-  let roomSecret = getVaultPassphrase() || '';
-  let peerAuthed = false;
-  let authTimer = null;
+  let partnerPeerId = '';
+  let roomPin = '';
+  let roomPinHash = '';
+  let pinVerified = true;
   let partnerProgress = 'Waiting for partner…';
 
+  // Live video mirror over Supabase Broadcast (reliable on iOS Messenger & mobile CGNAT!)
+  const liveSendCanvas = document.createElement('canvas');
+  liveSendCanvas.width = 220;
+  liveSendCanvas.height = 260;
+  const liveSendCtx = liveSendCanvas.getContext('2d');
+  const partnerLiveImg = new Image();
+  let partnerLiveReady = false;
+  let lastPartnerFrameAt = 0;
+  let partnerFrameBusy = false;
+
+  partnerLiveImg.onload = () => {
+    partnerLiveReady = true;
+    partnerFrameBusy = false;
+  };
+  partnerLiveImg.onerror = () => {
+    partnerFrameBusy = false;
+  };
+
   let myShots = Array(count).fill(null); // Canvas elements
-  let myDataUrls = []; // Compressed JPEG data URLs
+  let myShotPaths = Array(count).fill(''); // Private encrypted Supabase paths
+  let myDataUrls = []; // Used for Async .booth Pack mode
   let partnerImages = Array(count).fill(null); // HTMLImageElement[]
+  let partnerObjectUrls = [];
   let partnerCount = 0;
   let plan = [0, 1, 2, 3];
   let hasDispensed = false;
@@ -221,6 +221,8 @@ export function couple(root) {
     snow: false
   };
 
+  const isLiveMode = () => mode === 'live-host' || mode === 'live-join';
+
   // =====================================
   // HTML TEMPLATE
   // =====================================
@@ -231,20 +233,19 @@ export function couple(root) {
     <div id="cLobby" class="couple-lobby">
       <p class="eyebrow">Long-Distance Photobooth ♥</p>
       <h1 class="h1s">The Couple Booth</h1>
-      <p class="lead">Four photos from you, four from your partner — combined into one keepsake strip, no matter how far apart you are.</p>
+      <p class="lead">Four photos from you, four from your partner — pose side-by-side live across Cebu &amp; Southern Leyte and print one keepsake strip.</p>
 
-      ${isLocal ? `
+      ${invitedCode ? `
         <div class="local-tip">
-          <strong>Testing locally?</strong> You can test Live Rooms right now by opening the invite link in a second browser tab.
-          To use Live Rooms across two phones, host this folder free over HTTPS (Netlify Drop, Vercel, or GitHub Pages) — or use <em>Send &amp; Finish Pack</em> anytime!
+          <strong>Invited to Room ${esc(invitedCode)} ♥</strong> — Enter your name below and tap <strong>Join Partner’s Room</strong> to see each other live!
         </div>
       ` : ''}
 
       <div class="card name-card">
         <label for="myName">Your name (printed on the strip)</label>
         <input id="myName" maxlength="20" placeholder="e.g. Alex" value="${esc(myName)}">
-        <label for="roomSecret">Room Secret / PIN (optional — blocks strangers &amp; encrypts photos)</label>
-        <input id="roomSecret" type="password" maxlength="40" placeholder="${roomSecret ? 'Using your Vault passphrase automatically' : 'e.g. 1224 or a secret word'}">
+        <label for="roomPin">Extra Room PIN (optional — leaves blank if using your shared account)</label>
+        <input id="roomPin" type="password" maxlength="24" placeholder="Leave blank for instant connect">
       </div>
 
       <div class="mode-cards">
@@ -252,7 +253,7 @@ export function couple(root) {
         <div class="card mode-card">
           <div class="mode-tag">Live Together</div>
           <h2>Private LDR Room</h2>
-          <p class="muted">Create a room and share the link. Both of you shoot 4 photos online and your strips sync automatically.</p>
+          <p class="muted">Create a room and share the link. Both of you appear live side-by-side over encrypted Supabase Realtime (works on mobile data &amp; Messenger!).</p>
 
           <div class="seg mode-tabs" id="liveTabs">
             <button type="button" data-tab="create" class="${invitedCode ? '' : 'on'}">Create room</button>
@@ -272,14 +273,14 @@ export function couple(root) {
                 <i class="status-dot wait"></i>
                 <span>Waiting for partner to join…</span>
               </div>
-              <button class="btn full-btn" type="button" id="hostStartBtn">Start my 4 photos</button>
+              <button class="btn full-btn" type="button" id="hostStartBtn">Open Couple Camera ♥</button>
             </div>
           </div>
 
           <div id="tabJoin" ${invitedCode ? '' : 'hidden'}>
             <label for="joinCode">Partner’s 6-letter room code</label>
             <input id="joinCode" maxlength="6" placeholder="e.g. XMAS42" value="${esc(invitedCode)}" style="text-transform:uppercase;letter-spacing:3px;font-weight:700;text-align:center">
-            <button class="btn full-btn" type="button" id="joinRoomBtn" style="margin-top:12px">Join Partner’s Room</button>
+            <button class="btn full-btn" type="button" id="joinRoomBtn" style="margin-top:12px">Join Partner’s Room ♥</button>
             <div class="partner-pill" id="joinStatus" hidden>
               <i class="status-dot wait"></i>
               <span>Connecting…</span>
@@ -322,6 +323,7 @@ export function couple(root) {
             <span id="rbText">Preparing room…</span>
           </div>
           <div class="rb-right">
+            <button type="button" class="rb-btn" id="rbReconnect" hidden>Reconnect</button>
             <button type="button" class="rb-btn" id="rbCopy" hidden>Copy link</button>
             <button type="button" class="rb-btn" id="rbBack">Lobby</button>
           </div>
@@ -332,7 +334,6 @@ export function couple(root) {
           <div class="vf" id="cameraArea">
             <canvas id="pv" width="480" height="480" aria-label="Live couple booth camera preview"></canvas>
             <video id="v" playsinline muted hidden></video>
-            <video id="rv" playsinline autoplay muted hidden></video>
             <div class="vig"></div>
 
             <div class="ph" id="ph">
@@ -403,11 +404,11 @@ export function couple(root) {
             </div>
 
             <button class="shutter" id="shutter" disabled>● START 4 PHOTOS</button>
-            <p class="hint">${S.countdown}s countdown before each shot. Smile for your partner!</p>
+            <p class="hint">${S.countdown}s countdown before each shot. Smile together!</p>
           </div>
         </div>
 
-        <!-- MY 4 SHOTS TRAY (Waiting for partner / Export Pack) -->
+        <!-- MY 4 SHOTS TRAY -->
         <div id="tray" class="couple-tray" hidden>
           <h2 id="trayTitle">Your 4 photos are ready!</h2>
           <p class="muted" id="traySub">You can retake any photo before finalizing your keepsake strip.</p>
@@ -453,7 +454,7 @@ export function couple(root) {
             </div>
 
             <label>Strip design collection</label>
-            <p class="hint">Includes new Christmas red &amp; green designs!</p>
+            <p class="hint">Includes Christmas red &amp; green designs!</p>
             <div class="sw" id="sw">
               ${THEMES.map(([k, n]) => `
                 <button
@@ -525,25 +526,22 @@ export function couple(root) {
   const pv = q('#pv');
   const pctx = pv.getContext('2d', { willReadFrequently: true });
   const v = q('#v');
-  const rv = q('#rv');
   const shutter = q('#shutter');
   const cd = q('#cd');
   const focusRing = q('#focusRing');
-
-  const isLiveMode = () => mode === 'live-host' || mode === 'live-join';
-
-  function refreshShutterLabel() {
-    if (busy) return;
-    shutter.textContent = (isLiveMode() && connected)
-      ? '● SHOOT TOGETHER (4 PHOTOS)'
-      : '● START 4 PHOTOS';
-  }
 
   function setLamp(state, text) {
     const lamp = q('#statusLamp');
     const txt = q('#lampText');
     if (lamp) lamp.dataset.state = state;
     if (txt) txt.textContent = text;
+  }
+
+  function refreshShutterLabel() {
+    if (busy) return;
+    shutter.textContent = (isLiveMode() && connected)
+      ? '● SHOOT TOGETHER (4 PHOTOS)'
+      : '● START 4 PHOTOS';
   }
 
   function makeDots() {
@@ -575,111 +573,25 @@ export function couple(root) {
     shutter.disabled = true;
   }
 
-  function destroyPeer() {
-    clearTimeout(authTimer);
-    authTimer = null;
-    peerAuthed = false;
-    try { mediaCall?.close(); } catch {}
-    try { pendingCall?.close(); } catch {}
-    try { conn?.close(); } catch {}
-    try { peer?.destroy(); } catch {}
-    mediaCall = null;
-    pendingCall = null;
-    remoteStream = null;
-    if (rv) rv.srcObject = null;
-    conn = null;
-    peer = null;
+  function freePartnerUrls() {
+    partnerObjectUrls.forEach(URL.revokeObjectURL);
+    partnerObjectUrls = [];
+  }
+
+  async function leaveChannel() {
+    if (channel) {
+      const ch = channel;
+      channel = null;
+      try { await ch.untrack(); } catch {}
+      try {
+        if (rtClientRef) await rtClientRef.removeChannel(ch);
+        else await ch.unsubscribe();
+      } catch {}
+    }
     connected = false;
-  }
-
-  function bindMediaCall(call) {
-    if (mediaCall && mediaCall !== call) {
-      try { mediaCall.close(); } catch {}
-    }
-    mediaCall = call;
-
-    call.on('stream', s => {
-      if (dead) return;
-      remoteStream = s;
-      rv.srcObject = s;
-      rv.play().catch(() => {});
-      partnerProgress = partnerCount === count ? '4 photos received ♥' : 'Live camera connected ♥';
-      updateStatusUI();
-    });
-
-    call.on('close', () => {
-      if (dead) return;
-      if (mediaCall === call) {
-        mediaCall = null;
-        remoteStream = null;
-        rv.srcObject = null;
-        updateStatusUI();
-      }
-    });
-
-    call.on('error', () => {
-      if (dead) return;
-      if (mediaCall === call) {
-        mediaCall = null;
-        remoteStream = null;
-        rv.srcObject = null;
-      }
-    });
-  }
-
-  function stopOutStream() {
-    try { outStream?.getTracks().forEach(t => t.stop()); } catch {}
-    outStream = null;
-  }
-
-  function ensureOutStream() {
-    if (!outCanvas) {
-      outCanvas = document.createElement('canvas');
-      outCanvas.width = 480;
-      outCanvas.height = 480;
-      outCtx = outCanvas.getContext('2d');
-    }
-    if (!outStream && typeof outCanvas.captureStream === 'function') {
-      outStream = outCanvas.captureStream(20);
-    }
-    return outStream;
-  }
-
-  function getOutgoingStream() {
-    if (backdrop !== 'none' && isSegmenterReady()) {
-      const s = ensureOutStream();
-      if (s && s.getVideoTracks().length) return s;
-    }
-    return stream;
-  }
-
-  function syncOutgoingVideoTrack() {
-    const pc = mediaCall?.peerConnection;
-    if (!pc || typeof pc.getSenders !== 'function') return;
-    const desired = getOutgoingStream()?.getVideoTracks?.()[0];
-    if (!desired) return;
-    const sender = pc.getSenders().find(s => s.track && s.track.kind === 'video');
-    if (sender && sender.track !== desired) {
-      sender.replaceTrack(desired).catch(() => {});
-    }
-  }
-
-  function startMediaCall() {
-    if (!peer || !conn || !conn.peer || !stream || !isLiveMode()) return;
-    try {
-      const call = peer.call(conn.peer, getOutgoingStream());
-      if (call) bindMediaCall(call);
-    } catch {}
-  }
-
-  function answerPendingCall() {
-    if (!pendingCall || !stream) return;
-    const call = pendingCall;
-    pendingCall = null;
-    try {
-      call.answer(getOutgoingStream());
-      bindMediaCall(call);
-    } catch {}
+    partnerPeerId = '';
+    partnerLiveReady = false;
+    lastPartnerFrameAt = 0;
   }
 
   function getInviteUrl() {
@@ -705,41 +617,45 @@ export function couple(root) {
     }
   }
 
-  function sendMsg(msg) {
-    if (conn && conn.open) {
-      try {
-        conn.send(msg);
-        return true;
-      } catch {}
-    }
-    return false;
+  function bcast(event, payload = {}) {
+    if (!channel) return;
+    try {
+      channel.send({
+        type: 'broadcast',
+        event,
+        payload: { ...payload, from: clientId }
+      });
+    } catch {}
   }
 
   function updateStatusUI() {
     const dot = q('#rbDot');
     const txt = q('#rbText');
     const copyBtn = q('#rbCopy');
+    const recBtn = q('#rbReconnect');
     const syncBtn = q('#syncStyleBtn');
 
-    if (mode === 'live-host' || mode === 'live-join') {
+    if (isLiveMode()) {
       copyBtn.hidden = !roomCode;
-      const encTag = roomSecret ? '🔒 Encrypted · ' : '';
+      recBtn.hidden = connected;
       if (connected) {
         dot.className = 'status-dot ok';
-        txt.textContent = `${encTag}Room ${roomCode} · ${partnerName || 'Partner'} · ${partnerProgress}`;
+        txt.textContent = `Room ${roomCode} · ${partnerName || 'Partner'} · ${partnerProgress}`;
       } else {
         dot.className = 'status-dot wait';
-        txt.textContent = `${encTag}Room ${roomCode} · ${partnerProgress}`;
+        txt.textContent = `Room ${roomCode} · ${partnerProgress}`;
       }
       if (syncBtn) syncBtn.hidden = !connected;
       refreshShutterLabel();
     } else if (mode === 'pack-send') {
       copyBtn.hidden = true;
+      recBtn.hidden = true;
       dot.className = 'status-dot pack';
       txt.textContent = 'Pack mode · Shoot 4 photos to send to your partner';
       if (syncBtn) syncBtn.hidden = true;
     } else if (mode === 'pack-finish') {
       copyBtn.hidden = true;
+      recBtn.hidden = true;
       dot.className = 'status-dot ok';
       txt.textContent = `4 photos from ${partnerName || 'Partner'} loaded ♥`;
       if (syncBtn) syncBtn.hidden = true;
@@ -751,25 +667,306 @@ export function couple(root) {
         ? `<i class="status-dot ok"></i><span>Connected with ${esc(partnerName || 'Partner')} ♥</span>`
         : `<i class="status-dot wait"></i><span>${esc(partnerProgress)}</span>`;
     }
+
+    const joinStatus = q('#joinStatus');
+    if (joinStatus && mode === 'live-join') {
+      joinStatus.hidden = false;
+      joinStatus.innerHTML = connected
+        ? `<i class="status-dot ok"></i><span>Connected with ${esc(partnerName || 'Partner')} ♥</span>`
+        : `<i class="status-dot wait"></i><span>${esc(partnerProgress)}</span>`;
+    }
   }
 
-  function buildPackPayload() {
-    return {
-      version: 1,
-      name: (myName || 'Partner').trim(),
-      date: today(),
-      shots: myDataUrls
-    };
+  // =====================================
+  // SUPABASE REALTIME ROOM CONNECTION
+  // =====================================
+
+  async function downloadAndSetPartnerShot(index, storagePath) {
+    if (!Number.isInteger(index) || index < 0 || index >= count || !storagePath) return;
+    try {
+      const secret = roomPin || getVaultPassphrase();
+      const blob = await downloadEncryptedRoomShot(storagePath, secret);
+      const url = URL.createObjectURL(blob);
+      partnerObjectUrls.push(url);
+      const img = await dataUrlToImage(url);
+      if (dead) return;
+      partnerImages[index] = img;
+      partnerCount = partnerImages.filter(Boolean).length;
+      partnerProgress = partnerCount === count
+        ? '4 photos received ♥'
+        : `Photo ${partnerCount} of ${count} received`;
+      updateStatusUI();
+      maybeShowCombinedReview();
+    } catch (e) {
+      console.warn('Could not download partner shot', index, e);
+    }
   }
+
+  function syncPresence() {
+    if (!channel) return;
+    const state = channel.presenceState() || {};
+    let foundOther = false;
+
+    for (const [key, metas] of Object.entries(state)) {
+      if (key === clientId) continue;
+      if (Array.isArray(metas) && metas.length > 0) {
+        foundOther = true;
+        partnerPeerId = key;
+        const m = metas[metas.length - 1];
+        if (m?.name) {
+          partnerName = String(m.name).trim().slice(0, 20);
+          if (q('#nameB')) q('#nameB').value = partnerName;
+        }
+        break;
+      }
+    }
+
+    if (foundOther && !connected) {
+      connected = true;
+      partnerProgress = roomPin ? 'Verifying Room PIN…' : 'Live & connected! ♥';
+      toast(`Connected with ${partnerName || 'your partner'}! ♥`);
+      if (roomPin) {
+        bcast('pin-auth', { proof: roomPinHash });
+      }
+      bcast('hello', { name: myName || 'Partner' });
+      const existing = myShotPaths
+        .map((path, index) => (path ? { index, path } : null))
+        .filter(Boolean);
+      if (existing.length) {
+        bcast('shots-list', { name: myName || 'Partner', items: existing });
+      }
+      updateStatusUI();
+      draw();
+    } else if (!foundOther && connected) {
+      connected = false;
+      partnerPeerId = '';
+      partnerLiveReady = false;
+      lastPartnerFrameAt = 0;
+      partnerProgress = 'Waiting for partner to join…';
+      updateStatusUI();
+    }
+  }
+
+  async function connectLiveRoom(code) {
+    await leaveChannel();
+    roomCode = String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+    roomPin = q('#roomPin')?.value?.trim() || '';
+    pinVerified = !roomPin;
+    roomPinHash = roomPin ? await sha256Hex(`booth-room:${roomCode}:${roomPin}`) : '';
+
+    partnerProgress = 'Connecting to private room…';
+    updateStatusUI();
+
+    const { client, session } = await getRealtimeClient();
+    rtClientRef = client;
+
+    const chanName = `booth-ldr-${session.user.id.slice(0, 8)}-${roomCode}`;
+    const ch = client.channel(chanName, {
+      config: {
+        broadcast: { self: false },
+        presence: { key: clientId }
+      }
+    });
+    channel = ch;
+
+    ch.on('presence', { event: 'sync' }, syncPresence);
+    ch.on('presence', { event: 'join' }, syncPresence);
+    ch.on('presence', { event: 'leave' }, syncPresence);
+
+    ch.on('broadcast', { event: 'pin-auth' }, ({ payload }) => {
+      if (dead || !roomPin || !payload) return;
+      if (payload.proof !== roomPinHash) {
+        pinVerified = false;
+        toast('Wrong Room PIN on partner’s device!');
+        return;
+      }
+      pinVerified = true;
+      partnerProgress = '🔒 Verified & connected! ♥';
+      updateStatusUI();
+    });
+
+    ch.on('broadcast', { event: 'hello' }, ({ payload }) => {
+      if (dead || !payload) return;
+      if (payload.name) {
+        partnerName = String(payload.name).trim().slice(0, 20);
+        if (q('#nameB')) q('#nameB').value = partnerName;
+      }
+      if (!connected) {
+        connected = true;
+      }
+      partnerProgress = partnerCount === count
+        ? '4 photos ready ♥'
+        : (Date.now() - lastPartnerFrameAt < 4000 ? 'Live camera connected ♥' : 'In the booth');
+      updateStatusUI();
+      draw();
+    });
+
+    ch.on('broadcast', { event: 'frame' }, ({ payload }) => {
+      if (dead || !pinVerified || !payload?.img) return;
+      if (payload.name && !partnerName) {
+        partnerName = String(payload.name).trim().slice(0, 20);
+      }
+      if (!connected) {
+        connected = true;
+        updateStatusUI();
+      }
+      lastPartnerFrameAt = Date.now();
+      if (!partnerFrameBusy) {
+        partnerFrameBusy = true;
+        partnerLiveImg.src = payload.img;
+      }
+    });
+
+    ch.on('broadcast', { event: 'sync-shoot' }, ({ payload }) => {
+      if (dead || !pinVerified || !payload) return;
+      if (ready && !busy) {
+        const cdSec = Math.max(2, Math.min(10, Number(payload.countdown) || cfg.get().countdown));
+        toast(`${partnerName || 'Your partner'} started the countdown! Pose together! ♥`);
+        capture([0, 1, 2, 3], true, cdSec);
+      } else if (!ready) {
+        toast('Start your camera to shoot together! ♥');
+      }
+    });
+
+    ch.on('broadcast', { event: 'sync-cancel' }, () => {
+      if (dead || !busy) return;
+      run++;
+      toast('Countdown cancelled.');
+    });
+
+    ch.on('broadcast', { event: 'progress' }, ({ payload }) => {
+      if (dead || !payload?.text) return;
+      partnerProgress = String(payload.text);
+      updateStatusUI();
+    });
+
+    ch.on('broadcast', { event: 'shot-ready' }, async ({ payload }) => {
+      if (dead || !pinVerified || !payload) return;
+      if (payload.name) {
+        partnerName = String(payload.name).trim().slice(0, 20);
+      }
+      await downloadAndSetPartnerShot(Number(payload.index), payload.path);
+    });
+
+    ch.on('broadcast', { event: 'shots-list' }, async ({ payload }) => {
+      if (dead || !pinVerified || !Array.isArray(payload?.items)) return;
+      if (payload.name) {
+        partnerName = String(payload.name).trim().slice(0, 20);
+      }
+      for (const it of payload.items) {
+        if (!partnerImages[it.index] && it.path) {
+          await downloadAndSetPartnerShot(Number(it.index), it.path);
+        }
+      }
+    });
+
+    ch.on('broadcast', { event: 'style' }, ({ payload }) => {
+      if (dead || !pinVerified || !payload?.options) return;
+      Object.assign(o, payload.options);
+      syncReviewControls();
+      draw();
+      toast('Design synced with your partner ♥');
+    });
+
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Room connection timed out. Check your internet and tap Reconnect.')), 12000);
+      ch.subscribe(async (status) => {
+        if (dead) {
+          clearTimeout(timer);
+          resolve();
+          return;
+        }
+        if (status === 'SUBSCRIBED') {
+          clearTimeout(timer);
+          try {
+            await ch.track({
+              clientId,
+              name: myName || 'Partner',
+              ts: Date.now()
+            });
+          } catch {}
+          partnerProgress = 'Waiting for partner to join…';
+          updateStatusUI();
+          syncPresence();
+          resolve();
+        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+          clearTimeout(timer);
+          partnerProgress = 'Connection dropped — tap Reconnect';
+          updateStatusUI();
+          reject(new Error('Could not connect to private room. Tap Reconnect.'));
+        }
+      });
+    });
+  }
+
+  async function createLiveRoom() {
+    myName = q('#myName').value.trim();
+    cfg.set({ partnerName: myName });
+
+    const btn = q('#createRoomBtn');
+    btn.disabled = true;
+    btn.textContent = 'Creating private room…';
+
+    try {
+      mode = 'live-host';
+      const code = makeRoomCode();
+      q('#hostCode').textContent = code;
+      await connectLiveRoom(code);
+      if (dead) return;
+      q('#hostBox').hidden = false;
+      btn.hidden = true;
+      toast(`Room ${code} ready! Send the link to your partner ♥`);
+    } catch (e) {
+      btn.disabled = false;
+      btn.textContent = 'Create Private Room';
+      toast(e?.message || 'Could not create room.');
+    }
+  }
+
+  async function joinLiveRoom() {
+    myName = q('#myName').value.trim();
+    cfg.set({ partnerName: myName });
+
+    const code = q('#joinCode').value.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (code.length !== 6) {
+      toast('Enter a valid 6-letter room code.');
+      return;
+    }
+
+    const btn = q('#joinRoomBtn');
+    const st = q('#joinStatus');
+    btn.disabled = true;
+    st.hidden = false;
+    st.innerHTML = '<i class="status-dot wait"></i><span>Joining partner’s room…</span>';
+
+    try {
+      mode = 'live-join';
+      await connectLiveRoom(code);
+      if (dead) return;
+      enterBoothStage();
+    } catch (e) {
+      btn.disabled = false;
+      st.innerHTML = `<i class="status-dot wait"></i><span>${esc(e?.message || 'Could not join room.')}</span>`;
+      toast(e?.message || 'Could not join room.');
+    }
+  }
+
+  // =====================================
+  // PACK EXPORT (ASYNC MODE)
+  // =====================================
 
   async function shareOrDownloadPack() {
-    if (myDataUrls.length !== count) {
+    const urls = myDataUrls.length === count
+      ? myDataUrls
+      : myShots.filter(Boolean).map(c => canvasToDataUrl(c, 960, 0.88));
+    if (urls.length !== count) {
       toast('Finish all 4 photos first.');
       return;
     }
     const safeName = (myName || 'partner').toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 16) || 'partner';
     const filename = `booth-couple-${safeName}-${today()}.booth`;
-    const blob = new Blob([JSON.stringify(buildPackPayload())], { type: 'application/json' });
+    const payload = { version: 1, name: (myName || 'Partner').trim(), date: today(), shots: urls };
+    const blob = new Blob([JSON.stringify(payload)], { type: 'application/json' });
 
     if (navigator.share) {
       try {
@@ -778,7 +975,7 @@ export function couple(root) {
           await navigator.share({
             files: [file],
             title: 'BOOTH Couple Pack',
-            text: `Open this in BOOTH Couple Booth to add your 4 photos! ♥`
+            text: 'Open this in BOOTH Couple Booth to add your 4 photos! ♥'
           });
           return;
         }
@@ -789,325 +986,6 @@ export function couple(root) {
 
     download(blob, filename);
     toast('Downloaded .booth pack! Send it to your partner.');
-  }
-
-  // =====================================
-  // PEERJS LIVE ROOM CONNECTION
-  // =====================================
-
-  async function encodeShotForWire(dataUrl) {
-    if (!roomSecret) return dataUrl;
-    return encryptText(dataUrl, roomSecret);
-  }
-
-  async function decodeShotFromWire(payload) {
-    if (typeof payload !== 'string') throw new Error('Invalid photo payload');
-    if (!payload.startsWith('enc:')) return payload;
-    if (!roomSecret) throw new Error('Room Secret required to decrypt partner photo.');
-    return decryptText(payload, roomSecret);
-  }
-
-  async function sendEncryptedShots(dataUrls) {
-    const encoded = await Promise.all(dataUrls.map(u => encodeShotForWire(u)));
-    sendMsg({ type: 'shots', name: myName || 'Partner', shots: encoded });
-  }
-
-  function bindConnection(c) {
-    conn = c;
-    peerAuthed = !roomSecret;
-
-    c.on('open', async () => {
-      if (dead) return;
-      connected = true;
-      partnerProgress = roomSecret ? 'Verifying secret PIN…' : (remoteStream ? 'Live camera connected ♥' : 'Connected!');
-      updateStatusUI();
-
-      if (roomSecret) {
-        const proof = await sha256Hex(`booth-room:${roomCode}:${roomSecret}`);
-        sendMsg({ type: 'auth', proof });
-        clearTimeout(authTimer);
-        authTimer = setTimeout(() => {
-          if (!dead && !peerAuthed && conn === c) {
-            toast('Blocked unauthorized room connection.');
-            try { c.close(); } catch {}
-          }
-        }, 6000);
-        return;
-      }
-
-      toast('Partner connected! ♥');
-      sendMsg({ type: 'hello', name: myName || 'Partner' });
-
-      if (stream) {
-        answerPendingCall();
-        if (!remoteStream) startMediaCall();
-        sendMsg({ type: 'cam-ready' });
-      }
-
-      if (myDataUrls.length === count) {
-        sendEncryptedShots(myDataUrls);
-      }
-    });
-
-    c.on('data', async (data) => {
-      if (dead || !data || typeof data !== 'object') return;
-
-      if (data.type === 'auth' && roomSecret) {
-        const expected = await sha256Hex(`booth-room:${roomCode}:${roomSecret}`);
-        if (data.proof !== expected) {
-          toast('Blocked connection with wrong Room Secret!');
-          try { c.close(); } catch {}
-          return;
-        }
-        clearTimeout(authTimer);
-        peerAuthed = true;
-        partnerProgress = '🔒 Verified & connected!';
-        updateStatusUI();
-        toast('Encrypted room verified! ♥');
-        sendMsg({ type: 'hello', name: myName || 'Partner' });
-        if (stream) {
-          answerPendingCall();
-          if (!remoteStream) startMediaCall();
-          sendMsg({ type: 'cam-ready' });
-        }
-        if (myDataUrls.length === count) {
-          sendEncryptedShots(myDataUrls);
-        }
-        return;
-      }
-
-      // Drop all unauthenticated messages when Room Secret is enabled
-      if (!peerAuthed) return;
-
-      if (data.type === 'hello') {
-        partnerName = String(data.name || 'Partner').trim().slice(0, 20);
-        if (q('#nameB')) q('#nameB').value = partnerName;
-        partnerProgress = partnerCount === count
-          ? '4 photos ready ♥'
-          : (remoteStream ? 'Live camera connected ♥' : 'In the booth');
-        updateStatusUI();
-        draw();
-      }
-
-      if (data.type === 'cam-ready') {
-        if (stream && !remoteStream) {
-          startMediaCall();
-        }
-      }
-
-      if (data.type === 'sync-shoot') {
-        if (ready && !busy) {
-          const cdSec = Math.max(2, Math.min(10, Number(data.countdown) || cfg.get().countdown));
-          toast(`${partnerName || 'Your partner'} started the countdown! Pose together! ♥`);
-          capture([0, 1, 2, 3], true, cdSec);
-        } else if (!ready) {
-          toast('Start your camera to shoot together! ♥');
-        }
-      }
-
-      if (data.type === 'sync-cancel') {
-        if (busy) {
-          run++;
-          toast('Countdown cancelled.');
-        }
-      }
-
-      if (data.type === 'progress') {
-        partnerProgress = String(data.text || 'Shooting…');
-        updateStatusUI();
-      }
-
-      if (data.type === 'shot-single' && Number.isInteger(data.index) && data.index >= 0 && data.index < count && data.dataUrl) {
-        try {
-          const decUrl = await decodeShotFromWire(data.dataUrl);
-          const img = await dataUrlToImage(decUrl);
-          if (dead) return;
-          partnerImages[data.index] = img;
-          partnerCount = partnerImages.filter(Boolean).length;
-          partnerProgress = partnerCount === count ? '4 photos received ♥' : `Photo ${partnerCount} of ${count} received`;
-          updateStatusUI();
-          maybeShowCombinedReview();
-        } catch {}
-      }
-
-      if (data.type === 'shots' && Array.isArray(data.shots) && data.shots.length === count) {
-        partnerName = String(data.name || partnerName || 'Partner').trim().slice(0, 20);
-        partnerProgress = '4 photos received ♥';
-        updateStatusUI();
-
-        try {
-          const decoded = await Promise.all(data.shots.map(src => decodeShotFromWire(src)));
-          partnerImages = await Promise.all(decoded.map(src => dataUrlToImage(src)));
-          partnerCount = partnerImages.filter(Boolean).length;
-          if (dead) return;
-          toast(`Received 4 photos from ${partnerName || 'Partner'}! ♥`);
-          maybeShowCombinedReview();
-        } catch {
-          toast('Could not decrypt partner’s photos (check Room Secret).');
-        }
-      }
-
-      if (data.type === 'style' && data.options) {
-        Object.assign(o, data.options);
-        syncReviewControls();
-        draw();
-        toast('Design synced with your partner ♥');
-      }
-    });
-
-    c.on('close', () => {
-      if (dead) return;
-      connected = false;
-      remoteStream = null;
-      if (rv) rv.srcObject = null;
-      partnerProgress = 'Disconnected';
-      updateStatusUI();
-      toast('Partner disconnected.');
-    });
-
-    c.on('error', () => {
-      if (dead) return;
-      connected = false;
-      partnerProgress = 'Connection error';
-      updateStatusUI();
-    });
-  }
-
-  async function createLiveRoom() {
-    myName = q('#myName').value.trim();
-    roomSecret = q('#roomSecret').value.trim() || getVaultPassphrase() || '';
-    cfg.set({ partnerName: myName });
-
-    const btn = q('#createRoomBtn');
-    btn.disabled = true;
-    btn.textContent = 'Starting room…';
-
-    try {
-      const Peer = await loadPeerJS();
-      if (dead) return;
-
-      destroyPeer();
-      roomCode = makeRoomCode();
-      mode = 'live-host';
-      partnerProgress = 'Connecting to room server…';
-
-      peer = new Peer(PEER_PREFIX + roomCode, {
-        debug: 0,
-        config: {
-          iceServers: [
-            { urls: 'stun:stun.l.google.com:19302' },
-            { urls: 'stun:stun1.l.google.com:19302' },
-            { urls: 'stun:stun.cloudflare.com:3478' }
-          ]
-        }
-      });
-
-      peer.on('open', () => {
-        if (dead) return;
-        q('#hostCode').textContent = roomCode;
-        q('#hostBox').hidden = false;
-        btn.hidden = true;
-        partnerProgress = 'Waiting for partner to join…';
-        updateStatusUI();
-        toast(`Room ${roomCode} created!`);
-      });
-
-      peer.on('connection', (incoming) => {
-        if (dead) return;
-        bindConnection(incoming);
-      });
-
-      peer.on('call', (incomingCall) => {
-        if (dead) return;
-        if (stream) {
-          try {
-            incomingCall.answer(getOutgoingStream());
-            bindMediaCall(incomingCall);
-          } catch {}
-        } else {
-          pendingCall = incomingCall;
-        }
-      });
-
-      peer.on('error', (err) => {
-        if (dead) return;
-        btn.disabled = false;
-        btn.textContent = 'Create Private Room';
-        btn.hidden = false;
-        toast(`Room error: ${err?.type || 'offline'}. Try Send & Finish Pack.`);
-      });
-    } catch (e) {
-      btn.disabled = false;
-      btn.textContent = 'Create Private Room';
-      toast(e.message || 'Could not start live room.');
-    }
-  }
-
-  async function joinLiveRoom() {
-    myName = q('#myName').value.trim();
-    roomSecret = q('#roomSecret').value.trim() || getVaultPassphrase() || '';
-    cfg.set({ partnerName: myName });
-
-    const code = q('#joinCode').value.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
-    if (code.length !== 6) {
-      toast('Enter a valid 6-character room code.');
-      return;
-    }
-
-    const btn = q('#joinRoomBtn');
-    const st = q('#joinStatus');
-    btn.disabled = true;
-    st.hidden = false;
-    st.innerHTML = '<i class="status-dot wait"></i><span>Connecting to partner…</span>';
-
-    try {
-      const Peer = await loadPeerJS();
-      if (dead) return;
-
-      destroyPeer();
-      roomCode = code;
-      mode = 'live-join';
-
-      peer = new Peer(undefined, {
-        debug: 0,
-        config: {
-          iceServers: [
-            { urls: 'stun:stun.l.google.com:19302' },
-            { urls: 'stun:stun1.l.google.com:19302' },
-            { urls: 'stun:stun.cloudflare.com:3478' }
-          ]
-        }
-      });
-
-      peer.on('open', () => {
-        if (dead) return;
-        const outgoing = peer.connect(PEER_PREFIX + roomCode, { reliable: true });
-        bindConnection(outgoing);
-        enterBoothStage();
-      });
-
-      peer.on('call', (incomingCall) => {
-        if (dead) return;
-        if (stream) {
-          try {
-            incomingCall.answer(getOutgoingStream());
-            bindMediaCall(incomingCall);
-          } catch {}
-        } else {
-          pendingCall = incomingCall;
-        }
-      });
-
-      peer.on('error', (err) => {
-        if (dead) return;
-        btn.disabled = false;
-        st.innerHTML = `<i class="status-dot wait"></i><span>Could not reach room ${esc(code)}. Check the code or use a .booth Pack.</span>`;
-        toast(`Could not connect (${err?.type || 'error'}).`);
-      });
-    } catch (e) {
-      btn.disabled = false;
-      st.innerHTML = `<i class="status-dot wait"></i><span>${esc(e.message)}</span>`;
-    }
   }
 
   // =====================================
@@ -1134,13 +1012,26 @@ export function couple(root) {
   q('#hostStartBtn').onclick = () => enterBoothStage();
   q('#rbCopy').onclick = () => copyText(getInviteUrl(), 'Invite link copied!');
 
-  q('#rbBack').onclick = () => {
+  q('#rbReconnect').onclick = async () => {
+    if (!roomCode) return;
+    toast('Reconnecting…');
+    try {
+      await connectLiveRoom(roomCode);
+      toast('Reconnected! ♥');
+    } catch (e) {
+      toast(e?.message || 'Reconnect failed.');
+    }
+  };
+
+  q('#rbBack').onclick = async () => {
     stopCamera();
-    stopOutStream();
-    destroyPeer();
+    await deleteRoomShots(myShotPaths);
+    await leaveChannel();
+    freePartnerUrls();
     q('#cBoothWrap').hidden = true;
     q('#cLobby').hidden = false;
-    q('#booth').classList.remove('wide');
+    q('#booth').classList.remove('wide', 'booth-live');
+    q('#cameraArea').classList.remove('split');
     const cBtn = q('#createRoomBtn');
     cBtn.hidden = false;
     cBtn.disabled = false;
@@ -1150,12 +1041,11 @@ export function couple(root) {
     q('#joinStatus').hidden = true;
     mode = 'idle';
     myShots = Array(count).fill(null);
+    myShotPaths = Array(count).fill('');
     myDataUrls = [];
     partnerImages = Array(count).fill(null);
     partnerCount = 0;
     hasDispensed = false;
-    q('#booth').classList.remove('booth-live');
-    q('#cameraArea').classList.remove('split');
     setLamp('ready', 'READY');
   };
 
@@ -1259,11 +1149,11 @@ export function couple(root) {
       q('#exportBackupBtn').hidden = true;
     } else {
       q('#trayTitle').textContent = connected
-        ? `Sent to ${partnerName || 'your partner'}!`
+        ? `Sent securely to ${partnerName || 'your partner'}!`
         : 'Your 4 photos are ready!';
       q('#traySub').textContent = connected
-        ? 'Waiting for your partner to finish their 4 shots. As soon as they do, your strip prints automatically!'
-        : 'Keep this tab open and share the invite link so your partner can join — or export a .booth backup.';
+        ? 'Waiting for your partner to finish their 4 shots. Your combined strip prints automatically!'
+        : 'Share the invite link so your partner can join — or export a .booth backup.';
       q('#sendPackBtn').hidden = true;
       q('#exportBackupBtn').hidden = false;
     }
@@ -1271,7 +1161,7 @@ export function couple(root) {
 
   function maybeShowCombinedReview() {
     if (
-      myDataUrls.length === count &&
+      myShots.every(Boolean) &&
       partnerImages.length === count &&
       partnerImages.every(Boolean)
     ) {
@@ -1300,7 +1190,7 @@ export function couple(root) {
   }
 
   // =====================================
-  // CAMERA CONTROLS & BRIGHTNESS
+  // CAMERA CONTROLS, BACKDROPS & PREVIEW
   // =====================================
 
   function applyBrightness(ctx, size) {
@@ -1438,16 +1328,6 @@ export function couple(root) {
       }
 
       raf = requestAnimationFrame(loop);
-
-      // Connect live WebRTC video as soon as our camera is ready
-      if (isLiveMode()) {
-        answerPendingCall();
-        if (connected) {
-          if (!remoteStream) startMediaCall();
-          sendMsg({ type: 'cam-ready' });
-        }
-      }
-
       await applyCameraExposure();
       await detectCameraInfo();
     } catch (e) {
@@ -1513,7 +1393,7 @@ export function couple(root) {
     ctx.restore();
   }
 
-  function drawSplitPreview() {
+  function drawSplitPreview(now) {
     const w = 640;
     const h = 380;
     const half = 320;
@@ -1529,14 +1409,6 @@ export function couple(root) {
         mirror: facing === 'user',
         zoom: zoom === 0.5 ? 1 : zoom
       });
-      // Also push clean segmented frame to partner over WebRTC
-      if (connected && outCtx) {
-        drawVideoWithBackdrop(outCtx, v, 0, 0, 480, 480, {
-          backdrop,
-          mirror: false,
-          zoom: zoom === 0.5 ? 1 : zoom
-        });
-      }
     } else {
       drawCoverVideo(pctx, v, 0, 0, half, h, {
         mirror: facing === 'user',
@@ -1548,25 +1420,41 @@ export function couple(root) {
     }
     applyBrightnessRect(pctx, 0, 0, half, h);
 
-    // Right half: PARTNER LIVE (Cebu <-> Southern Leyte)
-    if (rv && rv.readyState >= 2 && rv.videoWidth > 0) {
-      drawCoverVideo(pctx, rv, half, 0, half, h, { mirror: true, z: 1 });
+    // Send live mirrored frame to partner over Supabase Realtime (~5.5 FPS, works on iOS Messenger!)
+    if (connected && channel && pinVerified && now - lastFrameSent >= 180) {
+      lastFrameSent = now;
+      try {
+        liveSendCtx.drawImage(pv, 0, 0, half, h, 0, 0, liveSendCanvas.width, liveSendCanvas.height);
+        const frameUrl = liveSendCanvas.toDataURL('image/jpeg', 0.48);
+        bcast('frame', { name: myName || 'Partner', img: frameUrl });
+      } catch {}
+    }
 
-      // Subtle LIVE badge in top-right
+    // Right half: PARTNER LIVE (Cebu <-> Southern Leyte)
+    const partnerFresh = partnerLiveReady && (Date.now() - lastPartnerFrameAt < 4500);
+    if (partnerFresh) {
       pctx.save();
-      pctx.fillStyle = 'rgba(0,0,0,.62)';
       pctx.beginPath();
-      pctx.roundRect(w - 74, 12, 62, 22, 11);
+      pctx.rect(half, 0, half, h);
+      pctx.clip();
+      pctx.drawImage(partnerLiveImg, half, 0, half, h);
+      pctx.restore();
+
+      // Subtle LIVE badge safely below top-right name pill
+      pctx.save();
+      pctx.fillStyle = 'rgba(0,0,0,.64)';
+      pctx.beginPath();
+      pctx.roundRect(w - 72, 38, 60, 20, 10);
       pctx.fill();
       pctx.fillStyle = '#e63946';
       pctx.beginPath();
-      pctx.arc(w - 60, 23, 4, 0, Math.PI * 2);
+      pctx.arc(w - 58, 48, 3.5, 0, Math.PI * 2);
       pctx.fill();
       pctx.fillStyle = '#fff';
-      pctx.font = 'bold 10px Georgia';
+      pctx.font = 'bold 9.5px Georgia';
       pctx.textAlign = 'left';
       pctx.textBaseline = 'middle';
-      pctx.fillText('LIVE', w - 51, 23);
+      pctx.fillText('LIVE', w - 50, 48.5);
       pctx.restore();
     } else {
       const bg = pctx.createLinearGradient(half, 0, w, h);
@@ -1578,13 +1466,13 @@ export function couple(root) {
       pctx.save();
       pctx.fillStyle = 'rgba(217,164,65,.22)';
       pctx.beginPath();
-      pctx.arc(half + half / 2, h / 2 - 26, 28, 0, Math.PI * 2);
+      pctx.arc(half + half / 2, h / 2 - 22, 26, 0, Math.PI * 2);
       pctx.fill();
       pctx.fillStyle = '#D9A441';
-      pctx.font = '24px Georgia';
+      pctx.font = '22px Georgia';
       pctx.textAlign = 'center';
       pctx.textBaseline = 'middle';
-      pctx.fillText('♥', half + half / 2, h / 2 - 24);
+      pctx.fillText('♥', half + half / 2, h / 2 - 20);
 
       pctx.fillStyle = '#F0E6D2';
       pctx.font = 'italic 15px Georgia';
@@ -1593,19 +1481,19 @@ export function couple(root) {
           ? `Waiting for ${partnerName || 'partner'}’s camera…`
           : 'Waiting for partner to join…',
         half + half / 2,
-        h / 2 + 22
+        h / 2 + 24
       );
       pctx.fillStyle = '#9C8C74';
       pctx.font = '12px Georgia';
       pctx.fillText(
         connected ? 'They will appear here live' : 'Share the room link above',
         half + half / 2,
-        h / 2 + 44
+        h / 2 + 46
       );
       pctx.restore();
     }
 
-    // Center brass divider + heart pill
+    // Center brass divider + heart pill placed cleanly BELOW shot dots (y = 54)
     pctx.save();
     pctx.strokeStyle = 'rgba(217,164,65,.85)';
     pctx.lineWidth = 3;
@@ -1616,7 +1504,7 @@ export function couple(root) {
 
     pctx.fillStyle = '#A6303A';
     pctx.beginPath();
-    pctx.arc(half, 26, 13, 0, Math.PI * 2);
+    pctx.arc(half, 54, 13, 0, Math.PI * 2);
     pctx.fill();
     pctx.strokeStyle = '#D9A441';
     pctx.lineWidth = 2;
@@ -1625,20 +1513,20 @@ export function couple(root) {
     pctx.font = '13px Georgia';
     pctx.textAlign = 'center';
     pctx.textBaseline = 'middle';
-    pctx.fillText('♥', half, 27);
+    pctx.fillText('♥', half, 55);
 
-    // Corner name pills
+    // Corner name pills at TOP-LEFT & TOP-RIGHT (clear of bottom tap hint!)
     const drawTag = (text, cx) => {
       pctx.font = 'bold 11px Georgia';
       const tw = Math.max(54, pctx.measureText(text).width + 20);
-      pctx.fillStyle = 'rgba(0,0,0,.58)';
+      pctx.fillStyle = 'rgba(0,0,0,.60)';
       pctx.beginPath();
-      pctx.roundRect(cx - tw / 2, h - 54, tw, 22, 11);
+      pctx.roundRect(cx - tw / 2, 10, tw, 22, 11);
       pctx.fill();
       pctx.fillStyle = '#F0E6D2';
       pctx.textAlign = 'center';
       pctx.textBaseline = 'middle';
-      pctx.fillText(text, cx, h - 43);
+      pctx.fillText(text, cx, 21);
     };
 
     drawTag(myName || 'You', half / 2);
@@ -1653,7 +1541,7 @@ export function couple(root) {
     last = t;
 
     if (isLiveMode()) {
-      drawSplitPreview();
+      drawSplitPreview(t);
       return;
     }
 
@@ -1703,6 +1591,24 @@ export function couple(root) {
     f.classList.add('go');
   }
 
+  async function uploadAndNotifyShot(index, canvas) {
+    try {
+      const blob = await canvasToBlob(canvas, 960, 0.90);
+      const secret = roomPin || getVaultPassphrase();
+      const { storagePath } = await uploadEncryptedRoomShot(
+        roomCode,
+        `${clientId}-${index}`,
+        blob,
+        secret
+      );
+      myShotPaths[index] = storagePath;
+      bcast('shot-ready', { name: myName || 'Partner', index, path: storagePath });
+    } catch (e) {
+      console.warn('Encrypted shot upload error:', e);
+      toast('Could not sync shot — check connection.');
+    }
+  }
+
   async function capture(indices, synced = false, countdownOverride = null) {
     if (busy || !ready) return;
     busy = true;
@@ -1712,6 +1618,7 @@ export function couple(root) {
 
     if (indices.length === count) {
       myShots = Array(count).fill(null);
+      myShotPaths = Array(count).fill('');
       myDataUrls = [];
       paintDots();
     }
@@ -1720,12 +1627,14 @@ export function couple(root) {
     setLamp('shooting', 'SHOOTING');
     chimeSound();
 
+    const uploadTasks = [];
+
     try {
       for (const i of indices) {
         if (!ok()) return;
         const prompt = POSE_PROMPTS[i % POSE_PROMPTS.length];
         q('#tag').textContent = `PHOTO ${i + 1} OF ${count} · ${prompt}`;
-        sendMsg({ type: 'progress', text: `Taking photo ${i + 1} of ${count}…` });
+        bcast('progress', { text: `Taking photo ${i + 1} of ${count}…` });
 
         for (let n = cdSec; n > 0; n--) {
           cd.textContent = n;
@@ -1744,27 +1653,30 @@ export function couple(root) {
         myShots[i] = grab();
         paintDots();
 
-        // Stream encrypted full-HD single shot immediately in live mode
-        if (isLiveMode() && connected && peerAuthed) {
-          const singleUrl = canvasToDataUrl(myShots[i], 960, 0.90);
-          const wireUrl = await encodeShotForWire(singleUrl);
-          sendMsg({ type: 'shot-single', index: i, dataUrl: wireUrl });
+        if (isLiveMode()) {
+          uploadTasks.push(uploadAndNotifyShot(i, myShots[i]));
         }
 
         await sleep(450);
         if (!ok()) return;
       }
 
-      myDataUrls = myShots.map(c => canvasToDataUrl(c, 960, 0.90));
+      if (uploadTasks.length) {
+        q('#tag').textContent = 'SYNCING ENCRYPTED PHOTOS…';
+        await Promise.allSettled(uploadTasks);
+      }
+
+      myDataUrls = myShots.map(c => canvasToDataUrl(c, 960, 0.88));
       plan = [0, 1, 2, 3];
 
-      if (isLiveMode() && peerAuthed) {
-        sendMsg({ type: 'progress', text: '4 photos finished! ♥' });
-        await sendEncryptedShots(myDataUrls);
+      if (isLiveMode()) {
+        bcast('progress', { text: '4 photos finished! ♥' });
+        const items = myShotPaths.map((path, index) => (path ? { index, path } : null)).filter(Boolean);
+        bcast('shots-list', { name: myName || 'Partner', items });
       }
 
       if (
-        myDataUrls.length === count &&
+        myShots.every(Boolean) &&
         partnerImages.length === count &&
         partnerImages.every(Boolean)
       ) {
@@ -1789,6 +1701,10 @@ export function couple(root) {
     q('#review').hidden = true;
     q('#tray').hidden = true;
     q('#stage').hidden = false;
+    if (isLiveMode()) {
+      q('#booth').classList.add('booth-live');
+      q('#cameraArea').classList.add('split');
+    }
     q('#booth').classList.remove('wide');
     startCamera().then(() => {
       if (ready && !dead) {
@@ -1801,19 +1717,18 @@ export function couple(root) {
   shutter.onclick = () => {
     if (busy) {
       run++;
-      if (isLiveMode() && connected) {
-        sendMsg({ type: 'sync-cancel' });
-      }
+      if (isLiveMode() && connected) bcast('sync-cancel');
       return;
     }
     const cdSec = cfg.get().countdown;
     if (isLiveMode() && connected && plan.length === count) {
-      sendMsg({ type: 'sync-shoot', countdown: cdSec });
+      bcast('sync-shoot', { countdown: cdSec });
       capture(plan, true, cdSec);
     } else {
       capture(plan, false, cdSec);
     }
   };
+
   q('#flip').onclick = () => {
     facing = facing === 'user' ? 'environment' : 'user';
     zoom = 1;
@@ -1847,14 +1762,11 @@ export function couple(root) {
     const st = q('#bgStatus');
     if (key === 'none') {
       st.textContent = 'Showing your real camera room.';
-      syncOutgoingVideoTrack();
       return;
     }
 
     if (isSegmenterReady()) {
       st.textContent = 'Studio backdrop active!';
-      ensureOutStream();
-      syncOutgoingVideoTrack();
       return;
     }
 
@@ -1862,13 +1774,9 @@ export function couple(root) {
     try {
       await ensureSegmenter();
       if (dead) return;
-      if (backdrop === 'none') {
-        st.textContent = 'Showing your real camera room.';
-      } else {
-        st.textContent = 'Studio backdrop active!';
-        ensureOutStream();
-      }
-      syncOutgoingVideoTrack();
+      st.textContent = backdrop === 'none'
+        ? 'Showing your real camera room.'
+        : 'Studio backdrop active!';
     } catch {
       if (dead) return;
       backdrop = 'none';
@@ -1878,7 +1786,6 @@ export function couple(root) {
       });
       st.textContent = 'Backdrop AI could not load. Check your internet connection.';
       toast('Could not load backdrop AI right now.');
-      syncOutgoingVideoTrack();
     }
   }
 
@@ -1992,7 +1899,8 @@ export function couple(root) {
   q('#nameB').addEventListener('input', e => { partnerName = e.target.value; draw(); });
 
   q('#syncStyleBtn').onclick = () => {
-    if (sendMsg({ type: 'style', options: { ...o } })) {
+    if (connected && channel) {
+      bcast('style', { options: { ...o } });
       toast('Synced design with your partner! ♥');
     } else {
       toast('Partner is not currently connected.');
@@ -2056,7 +1964,12 @@ export function couple(root) {
   };
 
   const vis = () => {
-    if (document.hidden && cfg.get().pauseHidden && stream && !busy) {
+    if (!document.hidden && isLiveMode() && channel) {
+      try {
+        channel.track({ clientId, name: myName || 'Partner', ts: Date.now() });
+      } catch {}
+      syncPresence();
+    } else if (document.hidden && cfg.get().pauseHidden && stream && !busy) {
       stopCamera();
       showPh('Camera paused while you were away.');
     }
@@ -2078,8 +1991,9 @@ export function couple(root) {
     clearTimeout(pv.ringT);
     clearTimeout(pv.hintT);
     stopCamera();
-    stopOutStream();
-    destroyPeer();
+    deleteRoomShots(myShotPaths);
+    leaveChannel();
+    freePartnerUrls();
     document.removeEventListener('visibilitychange', vis);
   };
 }

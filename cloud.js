@@ -550,3 +550,125 @@ export async function downloadUrl(url, filename = 'booth-strip.jpg') {
     window.open(url, '_blank', 'noopener');
   }
 }
+
+// =====================================
+// SUPABASE REALTIME & ENCRYPTED ROOM SHOTS
+// Works reliably across mobile networks & iOS Messenger
+// =====================================
+
+let rtClientPromise = null;
+let rtClient = null;
+
+export async function getRealtimeClient() {
+  const c = getCloudConfig();
+  const s = await getValidSession();
+  if (!c.url || !c.anonKey) {
+    throw new Error('Supabase configuration is missing.');
+  }
+
+  if (!rtClient) {
+    if (!rtClientPromise) {
+      rtClientPromise = (async () => {
+        const mod = await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm');
+        const createClient = mod.createClient || mod.default?.createClient;
+        if (typeof createClient !== 'function') {
+          throw new Error('Could not initialize Supabase Realtime client.');
+        }
+        rtClient = createClient(c.url, c.anonKey, {
+          auth: {
+            persistSession: false,
+            autoRefreshToken: false
+          },
+          realtime: {
+            params: { eventsPerSecond: 12 }
+          }
+        });
+        return rtClient;
+      })().catch(err => {
+        rtClientPromise = null;
+        throw err;
+      });
+    }
+    await rtClientPromise;
+  }
+
+  try {
+    rtClient.realtime.setAuth(s.accessToken);
+  } catch {}
+
+  return { client: rtClient, session: s, cfg: c };
+}
+
+export async function uploadEncryptedRoomShot(roomCode, shotKey, blob, secret = '') {
+  if (!blob) throw new Error('Shot blob is required.');
+  const passphrase = String(secret || getVaultPassphrase() || '');
+  if (!passphrase) {
+    throw new Error('Missing encryption key for room shot.');
+  }
+
+  const { headers, session, cfg: c } = await authedHeaders();
+  const safeRoom = String(roomCode || 'room').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const safeKey = String(shotKey || crypto.randomUUID()).replace(/[^a-zA-Z0-9_-]/g, '');
+  const storagePath = `${session.user.id}/rooms/${safeRoom}/${safeKey}.enc`;
+
+  const encBlob = await encryptBlob(blob, passphrase);
+
+  const res = await fetch(
+    `${c.url}/storage/v1/object/${safeSegment(c.bucket)}/${encodeStoragePath(storagePath)}`,
+    {
+      method: 'POST',
+      headers: {
+        ...headers,
+        'Content-Type': 'application/octet-stream',
+        'x-upsert': 'true'
+      },
+      body: encBlob
+    }
+  );
+
+  if (!res.ok) {
+    const txt = await res.text().catch(() => '');
+    throw new Error(`Room shot upload failed (${res.status}): ${txt}`);
+  }
+
+  return { storagePath };
+}
+
+export async function downloadEncryptedRoomShot(storagePath, secret = '') {
+  if (!storagePath) throw new Error('Storage path required.');
+  const passphrase = String(secret || getVaultPassphrase() || '');
+  if (!passphrase) {
+    throw new Error('Missing decryption key for room shot.');
+  }
+
+  const { headers, cfg: c } = await authedHeaders();
+  const res = await fetch(
+    `${c.url}/storage/v1/object/authenticated/${safeSegment(c.bucket)}/${encodeStoragePath(storagePath)}`,
+    { method: 'GET', headers }
+  );
+
+  if (!res.ok) {
+    const txt = await res.text().catch(() => '');
+    throw new Error(`Room shot download failed (${res.status}): ${txt}`);
+  }
+
+  const buf = await res.arrayBuffer();
+  return decryptToBlob(buf, passphrase, 'image/jpeg');
+}
+
+export async function deleteRoomShots(paths = []) {
+  const valid = (Array.isArray(paths) ? paths : []).filter(Boolean);
+  if (!valid.length || !isSignedIn()) return;
+
+  try {
+    const { headers, cfg: c } = await authedHeaders();
+    await Promise.allSettled(
+      valid.map(path =>
+        fetch(
+          `${c.url}/storage/v1/object/${safeSegment(c.bucket)}/${encodeStoragePath(path)}`,
+          { method: 'DELETE', headers }
+        )
+      )
+    );
+  } catch {}
+}
