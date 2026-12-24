@@ -48,7 +48,7 @@ import {
   uploadEncryptedRoomShot,
   downloadEncryptedRoomShot,
   deleteRoomShots
-} from './cloud.js';
+} from './cloud.js?v=42';
 
 import {
   sha256Hex
@@ -175,6 +175,7 @@ export function couple(root) {
   let roomCode = '';
   let rtClientRef = null;
   let channel = null;
+  let helloTimer = null;
   let connected = false;
   let partnerPeerId = '';
   let roomPin = '';
@@ -579,6 +580,8 @@ export function couple(root) {
   }
 
   async function leaveChannel() {
+    clearInterval(helloTimer);
+    helloTimer = null;
     if (channel) {
       const ch = channel;
       channel = null;
@@ -595,7 +598,7 @@ export function couple(root) {
   }
 
   function getInviteUrl() {
-    return `${location.origin}${location.pathname}#/couple?room=${roomCode}`;
+    return `${location.origin}${location.pathname}?v=42#/couple?room=${roomCode}`;
   }
 
   async function copyText(text, okMsg) {
@@ -723,6 +726,8 @@ export function couple(root) {
 
     if (foundOther && !connected) {
       connected = true;
+      clearInterval(helloTimer);
+      helloTimer = null;
       partnerProgress = roomPin ? 'Verifying Room PIN…' : 'Live & connected! ♥';
       toast(`Connected with ${partnerName || 'your partner'}! ♥`);
       if (roomPin) {
@@ -793,10 +798,22 @@ export function couple(root) {
       }
       if (!connected) {
         connected = true;
+        clearInterval(helloTimer);
+        helloTimer = null;
+        toast(`Connected with ${partnerName || 'your partner'}! ♥`);
+      }
+      if (payload.needAck) {
+        bcast('hello', { name: myName || 'Partner', needAck: false });
+        const existing = myShotPaths
+          .map((path, index) => (path ? { index, path } : null))
+          .filter(Boolean);
+        if (existing.length) {
+          bcast('shots-list', { name: myName || 'Partner', items: existing });
+        }
       }
       partnerProgress = partnerCount === count
         ? '4 photos ready ♥'
-        : (Date.now() - lastPartnerFrameAt < 4000 ? 'Live camera connected ♥' : 'In the booth');
+        : (Date.now() - lastPartnerFrameAt < 4000 ? 'Live camera connected ♥' : 'Live & connected! ♥');
       updateStatusUI();
       draw();
     });
@@ -888,6 +905,17 @@ export function couple(root) {
           partnerProgress = 'Waiting for partner to join…';
           updateStatusUI();
           syncPresence();
+          bcast('hello', { name: myName || 'Partner', needAck: true });
+          clearInterval(helloTimer);
+          helloTimer = setInterval(() => {
+            if (dead || connected || channel !== ch) {
+              clearInterval(helloTimer);
+              helloTimer = null;
+              return;
+            }
+            syncPresence();
+            bcast('hello', { name: myName || 'Partner', needAck: true });
+          }, 2500);
           resolve();
         } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
           clearTimeout(timer);

@@ -11,7 +11,7 @@ import {
   signOutAndLock,
   testCloudConnection,
   downloadUrl
-} from './cloud.js';
+} from './cloud.js?v=42';
 
 export function openVaultModal(onSuccess) {
   const d = dialog(`

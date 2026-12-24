@@ -1,7 +1,7 @@
 
 import { $, sleep } from './core.js';
 import { solo } from './solo.js';
-import { couple } from './couple.js';
+import { couple } from './couple.js?v=42';
 import {
   home,
   memories,
@@ -14,7 +14,7 @@ import {
   isCloudConfigured,
   isSignedIn,
   signOutAndLock
-} from './cloud.js';
+} from './cloud.js?v=42';
 import { confirmDlg, toast } from './core.js';
 
 // ========================================
