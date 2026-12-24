@@ -78,6 +78,79 @@ export function openVaultModal(onSuccess) {
   return d;
 }
 
+export function privateGate(root, onUnlocked) {
+  const isHttps = location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1';
+  root.innerHTML = `
+    <section class="page gate-wrap">
+      <div class="card gate-card">
+        <div class="gate-marquee" aria-hidden="true">
+          <span class="bulbs"><i></i><i></i><i></i></span>
+          <span class="gate-lock">🔒</span>
+          <span class="bulbs"><i></i><i></i><i></i></span>
+        </div>
+        <p class="eyebrow">Private Access · Invite Only</p>
+        <h1>Private BOOTH — For Us Only ♥</h1>
+        <p class="muted" style="margin:0 0 14px">This photobooth and every saved memory are strictly locked for us. Sign in with our couple account to enter.</p>
+        <div class="sec-badges" style="justify-content:center">
+          <span class="sec-pill ${isHttps ? 'ok' : 'warn'}">${isHttps ? '🔒 HTTPS Encrypted' : '⚠ Use HTTPS'}</span>
+          <span class="sec-pill ok">🛡 AES-256-GCM</span>
+          <span class="sec-pill ok">🚫 Private Only</span>
+        </div>
+        <form class="vault-form" id="gForm" autocomplete="on" style="text-align:left">
+          <label for="gEmail">Couple Email</label>
+          <input id="gEmail" type="email" required placeholder="our-email@example.com">
+
+          <label for="gPass">Password</label>
+          <input id="gPass" type="password" required minlength="6" placeholder="Strong password (6+ chars)">
+
+          <label for="gKey">Extra Encryption Passphrase (optional)</label>
+          <input id="gKey" type="password" placeholder="Leave blank to use your password">
+
+          <label class="chk" style="margin-top:10px">
+            <input id="gRem" type="checkbox">
+            Keep unlocked on this personal device
+          </label>
+
+          <p class="cloud-status muted" id="gStatus"></p>
+
+          <button class="btn full-btn" type="submit" id="gSignIn" style="margin-top:10px">Unlock BOOTH ♥</button>
+          <button class="btn ghost full-btn" type="button" id="gSignUp" style="margin-top:8px">First time? Create Couple Account</button>
+        </form>
+      </div>
+    </section>
+  `;
+
+  const status = $('#gStatus', root);
+  const run = async (fn) => {
+    const email = $('#gEmail', root).value.trim();
+    const pass = $('#gPass', root).value;
+    const key = $('#gKey', root).value;
+    const rem = $('#gRem', root).checked;
+    if (!email || !pass) {
+      status.className = 'cloud-status err';
+      status.textContent = 'Enter our couple email and password.';
+      return;
+    }
+    status.className = 'cloud-status muted';
+    status.textContent = 'Unlocking private booth…';
+    try {
+      const res = await fn(email, pass, key, rem);
+      if (res.needsConfirm) {
+        status.className = 'cloud-status ok';
+        status.textContent = 'Account created! Check your email once to confirm, then click Unlock BOOTH.';
+      } else {
+        onUnlocked?.();
+      }
+    } catch (e) {
+      status.className = 'cloud-status err';
+      status.textContent = e?.message || 'Access denied. Check your email & password.';
+    }
+  };
+
+  $('#gForm', root).onsubmit = e => { e.preventDefault(); run(signInWithPassword); };
+  $('#gSignUp', root).onclick = () => run(signUpCouple);
+}
+
 const when=m=>fmtDate(m.date,'long')||new Date(m.ts).toLocaleDateString();
 let urls=[];const track=b=>{const u=URL.createObjectURL(b);urls.push(u);return u};
 const imgSrc=m=>m.imageUrl||(m.blob?track(m.blob):'');

@@ -7,7 +7,8 @@ import {
   memories,
   about,
   settings,
-  openVaultModal
+  openVaultModal,
+  privateGate
 } from './pages.js';
 import {
   isCloudConfigured,
@@ -119,6 +120,22 @@ async function go() {
 
   // Clear previous content
   app.innerHTML = '';
+
+  // Full-site exclusive couple gate: block ALL routes when locked
+  if (isCloudConfigured() && !isSignedIn()) {
+    document.body.classList.add('locked');
+    document.title = 'Private Access — BOOTH';
+    updateVaultBtn();
+    privateGate(app, () => {
+      toast('Welcome back! ♥');
+      go();
+    });
+    window.scrollTo({ top: 0, behavior: 'instant' });
+    app.classList.remove('out');
+    return;
+  }
+
+  document.body.classList.remove('locked');
 
   // Update browser title
   document.title = `${title} — BOOTH`;
