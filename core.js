@@ -14,8 +14,10 @@ import {
   isSignedIn,
   uploadStripToCloud,
   fetchCloudMemories,
-  deleteCloudMemory
-} from './cloud.js?v=47';
+  deleteCloudMemory,
+  fetchEncryptedEditData,
+  updateCloudMemoryMeta
+} from './cloud.js?v=48';
 
 export const $ = (s, r = document) =>
   r.querySelector(s);
@@ -449,16 +451,16 @@ export function printSound() {
 // ---------------------------------------------
 
 export function canvasToDataUrl(
-  canvas,
+  source,
   maxSize = 960,
   quality = 0.88
 ) {
-  if (!canvas) {
-    throw new Error('Canvas is required.');
+  if (!source) {
+    throw new Error('Image source is required.');
   }
 
-  const w = canvas.width || 1;
-  const h = canvas.height || 1;
+  const w = source.naturalWidth || source.width || 1;
+  const h = source.naturalHeight || source.height || 1;
   const scale = Math.min(1, maxSize / Math.max(w, h));
   const tw = Math.max(1, Math.round(w * scale));
   const th = Math.max(1, Math.round(h * scale));
@@ -470,7 +472,7 @@ export function canvasToDataUrl(
   const tctx = tmp.getContext('2d');
   tctx.imageSmoothingEnabled = true;
   tctx.imageSmoothingQuality = 'high';
-  tctx.drawImage(canvas, 0, 0, tw, th);
+  tctx.drawImage(source, 0, 0, tw, th);
 
   return tmp.toDataURL('image/jpeg', quality);
 }
@@ -1463,6 +1465,9 @@ const transaction = async (
 const localAdd = item =>
   transaction('readwrite', store => store.put(item));
 
+const localGet = id =>
+  transaction('readonly', store => store.get(id));
+
 const localAll = () =>
   transaction('readonly', store => store.getAll());
 
@@ -1547,6 +1552,51 @@ export const mem = {
     if (isCloudConfigured() && isSignedIn()) {
       await deleteCloudMemory(id, storagePath);
     }
+  },
+
+  async getEditData(item) {
+    if (!item?.id) return null;
+    if (item.editData?.shots?.length) return item.editData;
+
+    try {
+      const loc = await localGet(item.id);
+      if (loc?.editData?.shots?.length) return loc.editData;
+    } catch {}
+
+    if (isCloudConfigured() && isSignedIn()) {
+      try {
+        const cld = await fetchEncryptedEditData(item.id);
+        if (cld?.shots?.length) return cld;
+      } catch {}
+    }
+
+    return null;
+  },
+
+  async updateMeta(item) {
+    if (!item?.id) throw new Error('Memory ID is required.');
+    const patch = {
+      caption: String(item.caption || '').trim(),
+      date: String(item.date || ''),
+      names: Array.isArray(item.names) ? item.names.filter(Boolean) : []
+    };
+
+    let local = false;
+    try {
+      const existing = await localGet(item.id);
+      if (existing) {
+        await localAdd({ ...existing, ...patch });
+        local = true;
+      }
+    } catch {}
+
+    let cloud = false;
+    if (isCloudConfigured() && isSignedIn()) {
+      await updateCloudMemoryMeta({ id: item.id, ...patch });
+      cloud = true;
+    }
+
+    return { local, cloud };
   },
 
   clear: () => localClear(),

@@ -4,13 +4,15 @@
 // End-to-End AES-256-GCM encryption before anything leaves your device
 // =============================================
 
-import { SUPABASE_CONFIG } from './supabase-config.js?v=47';
+import { SUPABASE_CONFIG } from './supabase-config.js?v=48';
 import {
+  encryptBytes,
+  decryptBytes,
   encryptBlob,
   decryptToBlob,
   encryptText,
   decryptText
-} from './crypto.js?v=47';
+} from './crypto.js?v=48';
 
 const STORAGE_KEY = 'booth.cloud';
 const SESSION_KEY = 'booth.vault.session';
@@ -327,6 +329,29 @@ export async function uploadStripToCloud(item) {
     throw new Error(`Encrypted upload failed (${upRes.status}): ${txt}`);
   }
 
+  // Best-effort encrypted raw editData bundle so strips remain editable later
+  if (item.editData?.shots?.length) {
+    try {
+      const editBytes = new TextEncoder().encode(JSON.stringify(item.editData));
+      const encEdit = await encryptBytes(editBytes, passphrase);
+      const editPath = `${session.user.id}/${id}.edit.enc`;
+      await fetch(
+        `${c.url}/storage/v1/object/${safeSegment(c.bucket)}/${encodeStoragePath(editPath)}`,
+        {
+          method: 'POST',
+          headers: {
+            ...headers,
+            'Content-Type': 'application/octet-stream',
+            'x-upsert': 'true'
+          },
+          body: new Blob([encEdit], { type: 'application/octet-stream' })
+        }
+      );
+    } catch (e) {
+      console.warn('BOOTH editData upload skipped:', e);
+    }
+  }
+
   // Encrypt caption & partner names too
   const encCaption = await encryptText(item.caption || '', passphrase);
   const encNames = Array.isArray(item.names) && item.names.length
@@ -447,6 +472,64 @@ export async function fetchCloudMemories() {
   return items;
 }
 
+export async function fetchEncryptedEditData(id) {
+  if (!isCloudConfigured() || !isSignedIn() || !id) return null;
+  const passphrase = getVaultPassphrase();
+  if (!passphrase) return null;
+
+  const { headers, session, cfg: c } = await authedHeaders();
+  const editPath = `${session.user.id}/${id}.edit.enc`;
+  const res = await fetch(
+    `${c.url}/storage/v1/object/authenticated/${safeSegment(c.bucket)}/${encodeStoragePath(editPath)}`,
+    { method: 'GET', headers }
+  );
+
+  if (!res.ok) return null;
+
+  const buf = await res.arrayBuffer();
+  const dec = await decryptBytes(buf, passphrase);
+  const parsed = JSON.parse(new TextDecoder().decode(dec));
+  return parsed?.shots?.length ? parsed : null;
+}
+
+export async function updateCloudMemoryMeta(item) {
+  if (!isCloudConfigured() || !isSignedIn() || !item?.id) return false;
+  const passphrase = getVaultPassphrase();
+  if (!passphrase) {
+    throw new Error('Enter your Vault passphrase / password to encrypt changes.');
+  }
+
+  const { headers, session, cfg: c } = await authedHeaders();
+  const encCaption = await encryptText(item.caption || '', passphrase);
+  const encNames = Array.isArray(item.names) && item.names.length
+    ? [await encryptText(JSON.stringify(item.names), passphrase)]
+    : null;
+
+  const res = await fetch(
+    `${c.url}/rest/v1/memories?id=eq.${safeSegment(item.id)}&owner_id=eq.${safeSegment(session.user.id)}`,
+    {
+      method: 'PATCH',
+      headers: {
+        ...headers,
+        'Content-Type': 'application/json',
+        Prefer: 'return=minimal'
+      },
+      body: JSON.stringify({
+        caption: encCaption,
+        names: encNames,
+        date: String(item.date || '')
+      })
+    }
+  );
+
+  if (!res.ok) {
+    const txt = await res.text().catch(() => '');
+    throw new Error(`Metadata update failed (${res.status}): ${txt}`);
+  }
+
+  return true;
+}
+
 export async function deleteCloudMemory(id, storagePath = '') {
   if (!isCloudConfigured() || !isSignedIn() || !id) return false;
 
@@ -464,10 +547,17 @@ export async function deleteCloudMemory(id, storagePath = '') {
 
   try {
     const path = storagePath || `${session.user.id}/${id}.enc`;
-    await fetch(
-      `${c.url}/storage/v1/object/${safeSegment(c.bucket)}/${encodeStoragePath(path)}`,
-      { method: 'DELETE', headers }
-    );
+    const editPath = `${session.user.id}/${id}.edit.enc`;
+    await Promise.allSettled([
+      fetch(
+        `${c.url}/storage/v1/object/${safeSegment(c.bucket)}/${encodeStoragePath(path)}`,
+        { method: 'DELETE', headers }
+      ),
+      fetch(
+        `${c.url}/storage/v1/object/${safeSegment(c.bucket)}/${encodeStoragePath(editPath)}`,
+        { method: 'DELETE', headers }
+      )
+    ]);
   } catch {}
 
   return true;

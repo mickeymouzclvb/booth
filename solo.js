@@ -27,21 +27,22 @@ import {
   tapToFocus,
   getCameraResolution,
   setCameraZoom,
-  getCameraZoomRange
-} from './core.js?v=47';
+  getCameraZoomRange,
+  canvasToDataUrl
+} from './core.js?v=48';
 
 import {
   renderStrip,
   THEMES,
   FRAMES
-} from './strip.js?v=47';
+} from './strip.js?v=48';
 
 import {
   BACKDROPS,
   ensureSegmenter,
   isSegmenterReady,
   drawVideoWithBackdrop
-} from './backdrop.js?v=47';
+} from './backdrop.js?v=48';
 
 const POSE_PROMPTS = [
   'Strike a pose!',
@@ -1880,13 +1881,21 @@ export function solo(root) {
     button.disabled = true;
 
     try {
+      const stripBlob = await blob();
+      const editData = {
+        version: 1,
+        options: { ...o, layout: 'vertical' },
+        shots: selectedShots().map(c => canvasToDataUrl(c, 720, 0.85))
+      };
+
       const res = await mem.add({
         id: crypto.randomUUID(),
         ts: Date.now(),
         kind: 'solo',
         caption: o.caption.trim(),
         date: o.date,
-        blob: await blob()
+        blob: stripBlob,
+        editData
       });
 
       toast(

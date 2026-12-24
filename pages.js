@@ -1,5 +1,5 @@
-import {$,cfg,toast,confirmDlg,dialog,download,mem,FILTERS} from './core.js?v=47';
-import {fmtDate} from './strip.js?v=47';
+import {$,cfg,toast,confirmDlg,dialog,download,mem,FILTERS,dataUrlToImage} from './core.js?v=48';
+import {fmtDate,renderStrip,THEMES,FRAMES} from './strip.js?v=48';
 import {
   isCloudConfigured,
   isSignedIn,
@@ -11,7 +11,338 @@ import {
   signOutAndLock,
   testCloudConnection,
   downloadUrl
-} from './cloud.js?v=47';
+} from './cloud.js?v=48';
+
+const THEME_COLORS = {
+  xmas: 'linear-gradient(135deg,#A8262E 0%,#6E141A 52%,#1D5E36 100%)',
+  xmasGreen: 'linear-gradient(135deg,#1D5C38 0%,#0F2E1C 58%,#B8252E 100%)',
+  xmasPlaid: 'repeating-linear-gradient(45deg,#F4EAD5 0 8px,rgba(166,34,42,.38) 8px 13px,rgba(28,94,54,.38) 13px 18px)',
+  cream: '#F0E6D2',
+  black: '#171513',
+  red: '#762B38',
+  sepia: '#B99468',
+  web: '#4A0C15',
+  pink: '#F4D6E0',
+  blue: '#18243B',
+  green: '#34483A',
+  lavender: '#C7B4DC',
+  white: '#F7F7F4',
+  denim: 'linear-gradient(135deg,#294966,#53799A,#294966)',
+  y2k: 'linear-gradient(135deg,#30354D,#A99BC8,#30354D)',
+  botanical: 'linear-gradient(135deg,#DCE5D2,#829C76)',
+  newspaper: '#E8E1D0',
+  polaroid: '#F5F3EC',
+  retro: 'linear-gradient(135deg,#E9A35C,#C96C51)'
+};
+
+async function openEditStripModal(m, onSaved) {
+  const isCouple = m.kind === 'couple';
+  const d = dialog(`<div class="loading" style="text-align:center;padding:36px 12px">Loading strip editor…</div>`);
+  d.classList.add('edit-dlg');
+  d.addEventListener('close', () => d.classList.remove('edit-dlg'), { once: true });
+
+  let editData = null;
+  try {
+    editData = await mem.getEditData(m);
+  } catch {}
+  if (!d.open) return;
+
+  if (editData?.shots?.length) {
+    let imgs = [];
+    try {
+      imgs = await Promise.all(editData.shots.map(src => dataUrlToImage(src)));
+    } catch {
+      editData = null;
+    }
+    if (!d.open) return;
+
+    if (editData && imgs.length) {
+      const savedOpts = editData.options || {};
+      const canCoupleLayout = imgs.length === 8;
+      const opts = {
+        theme: savedOpts.theme || (isCouple ? 'xmas' : 'cream'),
+        frame: savedOpts.frame || (isCouple ? 'xmas' : 'classic'),
+        layout: savedOpts.layout || (canCoupleLayout ? 'duo' : 'vertical'),
+        font: savedOpts.font || 'typewriter',
+        dateFmt: savedOpts.dateFmt || 'short',
+        date: savedOpts.date ?? m.date ?? '',
+        caption: savedOpts.caption ?? m.caption ?? '',
+        names: Array.isArray(savedOpts.names) ? [...savedOpts.names] : (Array.isArray(m.names) ? [...m.names] : []),
+        hearts: Boolean(savedOpts.hearts),
+        snow: Boolean(savedOpts.snow)
+      };
+
+      d.innerHTML = `
+        <div class="edit-head">
+          <div>
+            <p class="eyebrow" style="margin:0 0 2px">Edit Strip</p>
+            <h3 style="margin:0">Change Theme, Frame &amp; Details</h3>
+          </div>
+          <button type="button" class="rb-btn" id="edTopClose" aria-label="Close">✕</button>
+        </div>
+        <div class="edit-grid">
+          <div class="edit-prev">
+            <canvas id="edCanvas" title="Live strip preview"></canvas>
+            <p class="hint">Live preview — changes update instantly.</p>
+          </div>
+          <div class="edit-ctl">
+            ${canCoupleLayout ? `
+              <label>Strip layout</label>
+              <div class="seg layout-seg" id="edLayout">
+                <button type="button" data-l="duo">Together (Side-by-Side)</button>
+                <button type="button" data-l="grid">Double (2×4)</button>
+                <button type="button" data-l="woven">Woven (1×8)</button>
+              </div>
+              <div class="two">
+                <div>
+                  <label for="edNameA">Left name (optional)</label>
+                  <input id="edNameA" maxlength="20" placeholder="Clean strip" value="${esc(opts.names[0] || '')}">
+                </div>
+                <div>
+                  <label for="edNameB">Right name (optional)</label>
+                  <input id="edNameB" maxlength="20" placeholder="Clean strip" value="${esc(opts.names[1] || '')}">
+                </div>
+              </div>
+            ` : ''}
+
+            <label>Strip theme</label>
+            <div class="sw" id="edSw">
+              ${THEMES.map(([k, n]) => `
+                <button type="button" class="swatch s-${k}" data-t="${k}" title="${n}" aria-label="${n}" style="background:${THEME_COLORS[k] || '#ddd'}">
+                  <span>${n}</span>
+                </button>
+              `).join('')}
+            </div>
+
+            <label>Photo frame</label>
+            <div class="seg frame-options" id="edFrames">
+              ${FRAMES.map(([k, n]) => `<button type="button" data-f="${k}">${n}</button>`).join('')}
+            </div>
+
+            <div class="two">
+              <div>
+                <label for="edFont">Font</label>
+                <select id="edFont">
+                  <option value="typewriter">Typewriter</option>
+                  <option value="serif">Classic serif</option>
+                  <option value="script">Script</option>
+                  <option value="sans">Clean sans</option>
+                </select>
+              </div>
+              <div>
+                <label for="edDfmt">Date format</label>
+                <select id="edDfmt">
+                  <option value="short">Short</option>
+                  <option value="long">Long</option>
+                  <option value="dot">MM.DD.YY</option>
+                </select>
+              </div>
+            </div>
+
+            <label for="edDate">Date</label>
+            <input type="date" id="edDate" value="${esc(opts.date)}">
+
+            <label for="edCap">Caption</label>
+            <input id="edCap" maxlength="40" placeholder="e.g. Merry Christmas, my love" value="${esc(opts.caption)}">
+
+            <div class="two checks-row">
+              <label class="chk"><input type="checkbox" id="edHearts"> Heart details</label>
+              <label class="chk"><input type="checkbox" id="edSnow"> Snowflakes &amp; holly</label>
+            </div>
+
+            <div class="actions wrap">
+              <button type="button" class="btn" id="edSave">Save Changes</button>
+              <button type="button" class="btn ghost" id="edSaveCopy">Save as New Copy</button>
+              <button type="button" class="btn brass" id="edDl">Download</button>
+              <button type="button" class="btn ghost" id="edClose">Close</button>
+            </div>
+          </div>
+        </div>
+      `;
+
+      const cv = $('#edCanvas', d);
+      const syncUi = () => {
+        if (canCoupleLayout) {
+          [...$('#edLayout', d).children].forEach(b => b.classList.toggle('on', b.dataset.l === opts.layout));
+        }
+        [...$('#edSw', d).children].forEach(b => b.classList.toggle('on', b.dataset.t === opts.theme));
+        [...$('#edFrames', d).children].forEach(b => b.classList.toggle('on', b.dataset.f === opts.frame));
+        $('#edFont', d).value = opts.font;
+        $('#edDfmt', d).value = opts.dateFmt;
+        $('#edDate', d).value = opts.date;
+        $('#edCap', d).value = opts.caption;
+        $('#edHearts', d).checked = opts.hearts;
+        $('#edSnow', d).checked = opts.snow;
+      };
+      const redraw = () => renderStrip(cv, imgs, opts);
+      const renderBlob = () => new Promise((resolve, reject) => {
+        redraw();
+        cv.toBlob(b => b ? resolve(b) : reject(new Error('Encoding failed')), 'image/jpeg', 0.96);
+      });
+
+      syncUi();
+      redraw();
+
+      if (canCoupleLayout) {
+        $('#edLayout', d).onclick = e => {
+          const b = e.target.closest('button[data-l]');
+          if (!b) return;
+          opts.layout = b.dataset.l;
+          syncUi();
+          redraw();
+        };
+        const syncNames = () => {
+          const a = $('#edNameA', d).value.trim();
+          const b = $('#edNameB', d).value.trim();
+          opts.names = (a || b) ? [a, b] : [];
+          redraw();
+        };
+        $('#edNameA', d).addEventListener('input', syncNames);
+        $('#edNameB', d).addEventListener('input', syncNames);
+      }
+
+      $('#edSw', d).onclick = e => {
+        const b = e.target.closest('button[data-t]');
+        if (!b) return;
+        opts.theme = b.dataset.t;
+        syncUi();
+        redraw();
+      };
+      $('#edFrames', d).onclick = e => {
+        const b = e.target.closest('button[data-f]');
+        if (!b) return;
+        opts.frame = b.dataset.f;
+        syncUi();
+        redraw();
+      };
+      $('#edFont', d).addEventListener('input', e => { opts.font = e.target.value; redraw(); });
+      $('#edDfmt', d).addEventListener('input', e => { opts.dateFmt = e.target.value; redraw(); });
+      $('#edDate', d).addEventListener('input', e => { opts.date = e.target.value; redraw(); });
+      $('#edCap', d).addEventListener('input', e => { opts.caption = e.target.value; redraw(); });
+      $('#edHearts', d).addEventListener('input', e => { opts.hearts = e.target.checked; redraw(); });
+      $('#edSnow', d).addEventListener('input', e => { opts.snow = e.target.checked; redraw(); });
+
+      const saveBtn = $('#edSave', d);
+      const copyBtn = $('#edSaveCopy', d);
+      const doSave = async (asCopy) => {
+        saveBtn.disabled = true;
+        copyBtn.disabled = true;
+        const origLabel = asCopy ? copyBtn.textContent : saveBtn.textContent;
+        (asCopy ? copyBtn : saveBtn).textContent = 'Saving…';
+        try {
+          const blob = await renderBlob();
+          const payload = {
+            id: asCopy ? crypto.randomUUID() : m.id,
+            ts: asCopy ? Date.now() : (m.ts || Date.now()),
+            kind: m.kind || (canCoupleLayout ? 'couple' : 'solo'),
+            names: Array.isArray(opts.names) ? opts.names.filter(Boolean) : [],
+            caption: String(opts.caption || '').trim(),
+            date: String(opts.date || ''),
+            blob,
+            editData: {
+              version: 1,
+              options: { ...opts },
+              shots: editData.shots
+            }
+          };
+          await mem.add(payload);
+          toast(asCopy ? 'Saved as new copy! ♥' : 'Strip updated! ♥');
+          d.close();
+          await onSaved?.();
+        } catch (err) {
+          toast(err?.message || 'Could not save changes.');
+          saveBtn.disabled = false;
+          copyBtn.disabled = false;
+          (asCopy ? copyBtn : saveBtn).textContent = origLabel;
+        }
+      };
+
+      saveBtn.onclick = () => doSave(false);
+      copyBtn.onclick = () => doSave(true);
+      $('#edDl', d).onclick = async () => {
+        try {
+          download(await renderBlob(), `booth-strip-${opts.date || m.ts}.jpg`);
+        } catch {
+          toast('Could not download strip.');
+        }
+      };
+      $('#edClose', d).onclick = () => d.close();
+      $('#edTopClose', d).onclick = () => d.close();
+      return;
+    }
+  }
+
+  // Legacy Metadata Mode (older pre-v4.8 strips without raw editData)
+  const preview = imgSrc(m);
+  const existingNames = Array.isArray(m.names) ? m.names : [];
+  d.innerHTML = `
+    <div class="edit-head">
+      <div>
+        <p class="eyebrow" style="margin:0 0 2px">Edit Memory</p>
+        <h3 style="margin:0">Edit Strip Details</h3>
+      </div>
+      <button type="button" class="rb-btn" id="edTopClose" aria-label="Close">✕</button>
+    </div>
+    <div class="edit-grid">
+      <div class="edit-prev">
+        ${preview ? `<img alt="Saved photo strip" src="${preview}">` : '<div class="mcard-locked">🔒 Locked</div>'}
+      </div>
+      <div class="edit-ctl">
+        <p class="edit-note">This strip was saved before v4.8, so you can edit its caption, date, and names here. Every new strip saved from v4.8 onward supports full theme, frame, and layout re-editing!</p>
+
+        ${isCouple ? `
+          <div class="two">
+            <div>
+              <label for="edNameA">Left name (optional)</label>
+              <input id="edNameA" maxlength="20" placeholder="Leave blank" value="${esc(existingNames[0] || '')}">
+            </div>
+            <div>
+              <label for="edNameB">Right name (optional)</label>
+              <input id="edNameB" maxlength="20" placeholder="Leave blank" value="${esc(existingNames[1] || '')}">
+            </div>
+          </div>
+        ` : ''}
+
+        <label for="edCap">Caption</label>
+        <input id="edCap" maxlength="40" placeholder="e.g. Merry Christmas, my love" value="${esc(m.caption || '')}">
+
+        <label for="edDate">Date</label>
+        <input type="date" id="edDate" value="${esc(m.date || '')}">
+
+        <div class="actions wrap">
+          <button type="button" class="btn" id="edSaveMeta">Save Details</button>
+          <button type="button" class="btn ghost" id="edClose">Close</button>
+        </div>
+      </div>
+    </div>
+  `;
+
+  $('#edSaveMeta', d).onclick = async () => {
+    const btn = $('#edSaveMeta', d);
+    btn.disabled = true;
+    btn.textContent = 'Saving…';
+    try {
+      const names = isCouple
+        ? [$('#edNameA', d).value.trim(), $('#edNameB', d).value.trim()].filter(Boolean)
+        : [];
+      await mem.updateMeta({
+        id: m.id,
+        caption: $('#edCap', d).value.trim(),
+        date: $('#edDate', d).value,
+        names
+      });
+      toast('Details updated! ♥');
+      d.close();
+      await onSaved?.();
+    } catch (err) {
+      toast(err?.message || 'Could not update details.');
+      btn.disabled = false;
+      btn.textContent = 'Save Details';
+    }
+  };
+  $('#edClose', d).onclick = () => d.close();
+  $('#edTopClose', d).onclick = () => d.close();
+}
 
 export function openVaultModal(onSuccess) {
   const d = dialog(`
@@ -225,7 +556,7 @@ export async function memories(root){
       const badgeHtml=badges.length?`<div class="mcard-badges">${badges.join('')}</div>`:'';
       const s=imgSrc(m);
       const mediaHtml=s?`<img alt="Photo strip ${when(m)}" src="${s}">`:'<div class="mcard-locked">🔒 Locked</div>';
-      fig.innerHTML=`${mediaHtml}${badgeHtml}<figcaption>${m.caption?esc(m.caption):'Untitled'}<small>${when(m)}</small></figcaption><div class="acts"><button data-a="view"${s?'':' disabled'}>View</button><button data-a="dl"${s?'':' disabled'}>Download</button><button data-a="del" class="danger">Delete</button></div>`;
+      fig.innerHTML=`${mediaHtml}${badgeHtml}<figcaption>${m.caption?esc(m.caption):'Untitled'}<small>${when(m)}</small></figcaption><div class="acts"><button data-a="view"${s?'':' disabled'}>View</button><button data-a="edit"${m.locked?' disabled':''}>Edit</button><button data-a="dl"${s?'':' disabled'}>Download</button><button data-a="del" class="danger">Delete</button></div>`;
       list.append(fig);
     });
   }
@@ -259,6 +590,7 @@ export async function memories(root){
     const fname=`booth-strip-${m.date||m.ts}.jpg`;
     if(b.dataset.a==='dl'){if(m.blob)download(m.blob,fname);else if(m.imageUrl)await downloadUrl(m.imageUrl,fname)}
     if(b.dataset.a==='view'){const s=imgSrc(m);if(!s)return;const d=dialog(`<img class="big" alt="Photo strip" src="${s}"><div class="actions"><button class="btn ghost">Close</button></div>`);d.querySelector('button').onclick=()=>d.close()}
+    if(b.dataset.a==='edit'){await openEditStripModal(m,async()=>{await loadAll()});return}
     const delMsg=m.source==='cloud'?'This removes the encrypted strip from your Private Cloud Vault for both of you. This can’t be undone.':'This strip will be removed from this browser. This can’t be undone.';
     if(b.dataset.a==='del'&&await confirmDlg('Delete this memory?',delMsg,'Delete')){
       try{await mem.del(m.id,m.storagePath||'');all=all.filter(x=>x!==m);draw();toast('Memory deleted.')}catch{toast('Couldn’t delete. Try again.')}}

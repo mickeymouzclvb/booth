@@ -796,7 +796,7 @@ textarea {
 }
 
 .vf.split {
-  aspect-ratio: 16 / 10;
+  aspect-ratio: 2 / 1;
 }
 
 .layout-seg {
@@ -1103,6 +1103,12 @@ body.locked #burger {
   color: var(--smoke);
   font-style: normal;
   font-size: 12px;
+}
+
+.mcard .acts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
 }
 
 .acts {
@@ -2137,8 +2143,31 @@ blockquote {
 .rb-left {
   display: flex;
   align-items: center;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 6px 10px;
   min-width: 0;
+}
+
+.rb-counts {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(217,164,65,.14);
+  border: 1px solid rgba(217,164,65,.38);
+  color: var(--brass);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.rb-warn {
+  margin: -4px 0 12px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(229,138,143,.52);
+  background: rgba(166,48,58,.24);
+  color: #f8cfd2;
+  font-size: 12px;
+  line-height: 1.45;
 }
 
 .rb-right {
@@ -2235,6 +2264,87 @@ dialog .big {
   display: block;
   margin: 0 auto;
   border-radius: 4px;
+}
+
+dialog.edit-dlg {
+  width: min(880px, calc(100vw - 24px));
+  max-width: 96vw;
+  max-height: 90svh;
+  padding: 20px;
+}
+
+.edit-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.edit-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 300px) minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+
+.edit-prev {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 12px;
+  background: linear-gradient(180deg, #1b130e, #120c09);
+  border: 1px solid rgba(217,164,65,.28);
+}
+
+.edit-prev canvas,
+.edit-prev img {
+  display: block;
+  width: 100%;
+  max-width: 276px;
+  max-height: 68svh;
+  height: auto;
+  object-fit: contain;
+  border-radius: 4px;
+  box-shadow: 0 10px 26px rgba(0,0,0,.5);
+}
+
+.edit-ctl {
+  min-width: 0;
+}
+
+.edit-ctl label:first-child {
+  margin-top: 0;
+}
+
+.edit-note {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(217,164,65,.32);
+  background: rgba(217,164,65,.08);
+  color: #eadcc0;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+@media(max-width:780px) {
+  dialog.edit-dlg {
+    padding: 16px;
+  }
+
+  .edit-grid {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+
+  .edit-prev canvas,
+  .edit-prev img {
+    max-width: 220px;
+    max-height: 46svh;
+  }
 }
 
 #toast {
@@ -2435,7 +2545,7 @@ dialog .big {
   }
 
   .vf.split {
-    aspect-ratio: 4 / 3;
+    aspect-ratio: 2 / 1;
   }
 
   .booth .cur.l {

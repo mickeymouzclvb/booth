@@ -31,20 +31,20 @@ import {
   getCameraZoomRange,
   canvasToDataUrl,
   dataUrlToImage
-} from './core.js?v=47';
+} from './core.js?v=48';
 
 import {
   renderStrip,
   THEMES,
   FRAMES
-} from './strip.js?v=47';
+} from './strip.js?v=48';
 
 import {
   BACKDROPS,
   ensureSegmenter,
   isSegmenterReady,
   drawVideoWithBackdrop
-} from './backdrop.js?v=47';
+} from './backdrop.js?v=48';
 
 import {
   getVaultPassphrase,
@@ -52,11 +52,11 @@ import {
   uploadEncryptedRoomShot,
   downloadEncryptedRoomShot,
   deleteRoomShots
-} from './cloud.js?v=47';
+} from './cloud.js?v=48';
 
 import {
   sha256Hex
-} from './crypto.js?v=47';
+} from './crypto.js?v=48';
 
 const ERR = {
   NotAllowedError: 'Camera access is blocked. Allow camera access in your browser settings.',
@@ -99,6 +99,7 @@ const THEME_COLORS = {
 };
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const APP_VERSION = 48;
 
 function makeRoomCode() {
   let out = '';
@@ -213,8 +214,8 @@ export function couple(root) {
 
   // Live video mirror over Supabase Broadcast (reliable on iOS Messenger & mobile CGNAT!)
   const liveSendCanvas = document.createElement('canvas');
-  liveSendCanvas.width = 220;
-  liveSendCanvas.height = 260;
+  liveSendCanvas.width = 240;
+  liveSendCanvas.height = 240;
   const liveSendCtx = liveSendCanvas.getContext('2d');
   const partnerLiveImg = new Image();
   let partnerLiveReady = false;
@@ -233,7 +234,9 @@ export function couple(root) {
   let myShotPaths = Array(count).fill('');
   let myDataUrls = [];
   let partnerImages = Array(count).fill(null);
+  let partnerShotPaths = Array(count).fill('');
   let partnerObjectUrls = [];
+  let partnerVersionWarn = '';
   let partnerCount = 0;
   let partnerExpectedCount = count; // 8 normally, or 4 if importing a legacy .booth pack
   let plan = [...ALL_INDICES];
@@ -360,6 +363,7 @@ export function couple(root) {
           <div class="rb-left">
             <i class="status-dot wait" id="rbDot"></i>
             <span id="rbText">Preparing room…</span>
+            <span class="rb-counts" id="rbCounts">You 0/8 · Partner 0/8</span>
           </div>
           <div class="rb-right">
             <button type="button" class="rb-btn" id="rbReconnect" hidden>Reconnect</button>
@@ -367,6 +371,7 @@ export function couple(root) {
             <button type="button" class="rb-btn" id="rbBack">Lobby</button>
           </div>
         </div>
+        <div class="rb-warn" id="rbWarn" hidden></div>
 
         <!-- CAMERA STAGE -->
         <div id="stage">
@@ -665,7 +670,7 @@ export function couple(root) {
   }
 
   function getInviteUrl() {
-    return `${location.origin}${location.pathname}?v=47#/couple?room=${roomCode}`;
+    return `${location.origin}${location.pathname}?v=48#/couple?room=${roomCode}`;
   }
 
   async function copyText(text, okMsg) {
@@ -701,9 +706,24 @@ export function couple(root) {
   function updateStatusUI() {
     const dot = q('#rbDot');
     const txt = q('#rbText');
+    const counts = q('#rbCounts');
+    const warn = q('#rbWarn');
     const copyBtn = q('#rbCopy');
     const recBtn = q('#rbReconnect');
     const syncBtn = q('#syncStyleBtn');
+    const myDone = myShots.filter(Boolean).length;
+
+    if (counts) {
+      counts.hidden = mode === 'pack-send';
+      counts.textContent = mode === 'pack-send'
+        ? `You ${myDone}/${count}`
+        : `You ${myDone}/${count} · Partner ${partnerCount}/${partnerExpectedCount}`;
+    }
+
+    if (warn) {
+      warn.hidden = !partnerVersionWarn;
+      warn.textContent = partnerVersionWarn;
+    }
 
     if (isLiveMode()) {
       copyBtn.hidden = !roomCode;
@@ -754,8 +774,6 @@ export function couple(root) {
   function broadcastPicks() {
     if (!syncPicks || !isLiveMode() || !connected) return;
     bcast('both-picks', { mySelected, partnerSelected });
-    bcast('my-picks', { selected: mySelected });
-    bcast('partner-picks', { selected: partnerSelected });
   }
 
   function findFirstAvailablePartnerIdx(preferred) {
@@ -1043,6 +1061,7 @@ export function couple(root) {
       const img = await dataUrlToImage(url);
       if (dead) return;
       partnerImages[index] = img;
+      partnerShotPaths[index] = storagePath;
       partnerCount = partnerImages.filter(Boolean).length;
       partnerProgress = partnerComplete()
         ? `${partnerCount} photos received ♥`
@@ -1061,6 +1080,18 @@ export function couple(root) {
     }
   }
 
+  function checkPartnerVersion(info = {}) {
+    const pvNum = Number(info.appVersion) || 0;
+    const scNum = Number(info.shotsCount) || 0;
+    if ((scNum && scNum < count) || pvNum < APP_VERSION) {
+      partnerVersionWarn = `Partner is on an older ${scNum && scNum < count ? `${scNum}-photo` : 'cached'} version — tap Copy link and send them the new v${APP_VERSION} link so you both get ${count} photos!`;
+    } else if (pvNum > APP_VERSION) {
+      partnerVersionWarn = 'A newer BOOTH version is live — reload to match your partner.';
+    } else {
+      partnerVersionWarn = '';
+    }
+  }
+
   function syncPresence() {
     if (!channel) return;
     const state = channel.presenceState() || {};
@@ -1076,6 +1107,7 @@ export function couple(root) {
           partnerName = String(m.name).trim().slice(0, 20);
           if (q('#nameB')) q('#nameB').value = partnerName;
         }
+        checkPartnerVersion(m);
         break;
       }
     }
@@ -1087,7 +1119,7 @@ export function couple(root) {
       partnerProgress = roomPin ? 'Verifying Room PIN…' : 'Live & connected! ♥';
       toast(`Connected with ${partnerName || 'your partner'}! ♥`);
       if (roomPin) bcast('pin-auth', { proof: roomPinHash });
-      bcast('hello', { name: myName || 'Partner', needAck: false });
+      bcast('hello', { name: myName || 'Partner', needAck: false, appVersion: APP_VERSION, shotsCount: count });
       const existing = myShotPaths
         .map((path, index) => (path ? { index, path } : null))
         .filter(Boolean);
@@ -1153,6 +1185,7 @@ export function couple(root) {
         partnerName = String(payload.name).trim().slice(0, 20);
         if (q('#nameB')) q('#nameB').value = partnerName;
       }
+      checkPartnerVersion(payload);
       if (!connected) {
         connected = true;
         clearInterval(helloTimer);
@@ -1160,7 +1193,7 @@ export function couple(root) {
         toast(`Connected with ${partnerName || 'your partner'}! ♥`);
       }
       if (payload.needAck) {
-        bcast('hello', { name: myName || 'Partner', needAck: false });
+        bcast('hello', { name: myName || 'Partner', needAck: false, appVersion: APP_VERSION, shotsCount: count });
         const existing = myShotPaths
           .map((path, index) => (path ? { index, path } : null))
           .filter(Boolean);
@@ -1197,10 +1230,16 @@ export function couple(root) {
 
     ch.on('broadcast', { event: 'sync-shoot' }, ({ payload }) => {
       if (dead || !pinVerified || !payload) return;
+      if (payload.appVersion || payload.shotsCount) checkPartnerVersion(payload);
+      const cdSec = Math.max(2, Math.min(15, Number(payload.countdown) || cfg.get().countdown));
       if (ready && !busy) {
-        const cdSec = Math.max(2, Math.min(15, Number(payload.countdown) || cfg.get().countdown));
-        toast(`${partnerName || 'Your partner'} started the 8-photo countdown! Pose! ♥`);
+        partnerExpectedCount = count;
+        toast(`${partnerName || 'Your partner'} started the ${count}-photo countdown! Pose! ♥`);
         capture(ALL_INDICES, true, cdSec);
+      } else if (!busy && q('#stage')?.hidden) {
+        partnerExpectedCount = count;
+        toast(`${partnerName || 'Your partner'} started a new ${count}-photo session — opening camera! ♥`);
+        retakeMy([...ALL_INDICES]);
       } else if (!ready) {
         toast('Start your camera to shoot together! ♥');
       }
@@ -1232,7 +1271,7 @@ export function couple(root) {
         partnerName = String(payload.name).trim().slice(0, 20);
       }
       for (const it of payload.items) {
-        if (!partnerImages[it.index] && it.path) {
+        if (it.path && partnerShotPaths[it.index] !== it.path) {
           await downloadAndSetPartnerShot(Number(it.index), it.path);
         }
       }
@@ -1282,12 +1321,12 @@ export function couple(root) {
         if (status === 'SUBSCRIBED') {
           clearTimeout(timer);
           try {
-            await ch.track({ clientId, name: myName || 'Partner', ts: Date.now() });
+            await ch.track({ clientId, name: myName || 'Partner', ts: Date.now(), appVersion: APP_VERSION, shotsCount: count });
           } catch {}
           partnerProgress = 'Waiting for partner to join…';
           updateStatusUI();
           syncPresence();
-          bcast('hello', { name: myName || 'Partner', needAck: true });
+          bcast('hello', { name: myName || 'Partner', needAck: true, appVersion: APP_VERSION, shotsCount: count });
           clearInterval(helloTimer);
           helloTimer = setInterval(() => {
             if (dead || connected || channel !== ch) {
@@ -1296,7 +1335,7 @@ export function couple(root) {
               return;
             }
             syncPresence();
-            bcast('hello', { name: myName || 'Partner', needAck: true });
+            bcast('hello', { name: myName || 'Partner', needAck: true, appVersion: APP_VERSION, shotsCount: count });
           }, 2500);
           resolve();
         } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
@@ -1458,6 +1497,8 @@ export function couple(root) {
     myDataUrls = [];
     mySelected = [0, 1, 2, 3];
     partnerImages = Array(count).fill(null);
+    partnerShotPaths = Array(count).fill('');
+    partnerVersionWarn = '';
     partnerSelected = [0, 1, 2, 3];
     partnerCount = 0;
     partnerExpectedCount = count;
@@ -1521,7 +1562,7 @@ export function couple(root) {
       q('#booth').classList.add('booth-live');
       q('#cameraArea').classList.add('split');
       pv.width = 640;
-      pv.height = 380;
+      pv.height = 320;
     } else {
       q('#booth').classList.remove('booth-live');
       q('#cameraArea').classList.remove('split');
@@ -1856,7 +1897,7 @@ export function couple(root) {
 
   function drawSplitPreview(now) {
     const w = 640;
-    const h = 380;
+    const h = 320;
     const half = 320;
     if (pv.width !== w || pv.height !== h) {
       pv.width = w;
@@ -1882,12 +1923,12 @@ export function couple(root) {
     }
     applyBrightnessRect(pctx, 0, 0, half, h);
 
-    // Send live mirrored frame over Supabase Realtime (~5.5 FPS)
-    if (connected && channel && pinVerified && now - lastFrameSent >= 180) {
+    // Send live mirrored frame over Supabase Realtime (~6 FPS, true 1:1)
+    if (connected && channel && pinVerified && now - lastFrameSent >= 160) {
       lastFrameSent = now;
       try {
         liveSendCtx.drawImage(pv, 0, 0, half, h, 0, 0, liveSendCanvas.width, liveSendCanvas.height);
-        const frameUrl = liveSendCanvas.toDataURL('image/jpeg', 0.48);
+        const frameUrl = liveSendCanvas.toDataURL('image/jpeg', 0.55);
         bcast('frame', { name: myName || 'Partner', img: frameUrl });
       } catch {}
     }
@@ -1926,13 +1967,13 @@ export function couple(root) {
       pctx.save();
       pctx.fillStyle = 'rgba(217,164,65,.22)';
       pctx.beginPath();
-      pctx.arc(half + half / 2, h / 2 - 22, 26, 0, Math.PI * 2);
+      pctx.arc(half + half / 2, h / 2 - 20, 26, 0, Math.PI * 2);
       pctx.fill();
       pctx.fillStyle = '#D9A441';
       pctx.font = '22px Georgia';
       pctx.textAlign = 'center';
       pctx.textBaseline = 'middle';
-      pctx.fillText('♥', half + half / 2, h / 2 - 20);
+      pctx.fillText('♥', half + half / 2, h / 2 - 19);
 
       pctx.fillStyle = '#F0E6D2';
       pctx.font = 'italic 15px Georgia';
@@ -1941,19 +1982,19 @@ export function couple(root) {
           ? `Waiting for ${partnerName || 'partner'}’s camera…`
           : 'Waiting for partner to join…',
         half + half / 2,
-        h / 2 + 24
+        h / 2 + 22
       );
       pctx.fillStyle = '#9C8C74';
       pctx.font = '12px Georgia';
       pctx.fillText(
         connected ? 'They will appear here live' : 'Share the room link above',
         half + half / 2,
-        h / 2 + 46
+        h / 2 + 44
       );
       pctx.restore();
     }
 
-    // Center brass divider + heart pill cleanly BELOW shot dots (y = 54)
+    // Center brass divider + heart pill cleanly BELOW shot dots (y = 46)
     pctx.save();
     pctx.strokeStyle = 'rgba(217,164,65,.85)';
     pctx.lineWidth = 3;
@@ -1964,7 +2005,7 @@ export function couple(root) {
 
     pctx.fillStyle = '#A6303A';
     pctx.beginPath();
-    pctx.arc(half, 54, 13, 0, Math.PI * 2);
+    pctx.arc(half, 46, 13, 0, Math.PI * 2);
     pctx.fill();
     pctx.strokeStyle = '#D9A441';
     pctx.lineWidth = 2;
@@ -1973,14 +2014,14 @@ export function couple(root) {
     pctx.font = '13px Georgia';
     pctx.textAlign = 'center';
     pctx.textBaseline = 'middle';
-    pctx.fillText('♥', half, 55);
+    pctx.fillText('♥', half, 47);
     pctx.restore();
   }
 
   function loop(t) {
     if (dead || !ready) return;
     raf = requestAnimationFrame(loop);
-    if (t - last < 40 || !v.videoWidth) return;
+    if (t - last < 50 || !v.videoWidth) return;
     last = t;
 
     if (isLiveMode()) {
@@ -2039,21 +2080,30 @@ export function couple(root) {
   }
 
   async function uploadAndNotifyShot(index, canvas) {
-    try {
-      const blob = await canvasToBlob(canvas, 960, 0.90);
-      const secret = roomPin || getVaultPassphrase();
-      const { storagePath } = await uploadEncryptedRoomShot(
-        roomCode,
-        `${clientId}-${index}`,
-        blob,
-        secret
-      );
-      myShotPaths[index] = storagePath;
-      bcast('shot-ready', { name: myName || 'Partner', index, path: storagePath });
-    } catch (e) {
-      console.warn('Encrypted shot upload error:', e);
-      toast('Could not sync shot — check connection.');
+    const maxAttempts = 3;
+    let lastErr = null;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        const blob = await canvasToBlob(canvas, 960, 0.90);
+        const secret = roomPin || getVaultPassphrase();
+        const { storagePath } = await uploadEncryptedRoomShot(
+          roomCode,
+          `${clientId}-${index}`,
+          blob,
+          secret
+        );
+        myShotPaths[index] = storagePath;
+        bcast('shot-ready', { name: myName || 'Partner', index, path: storagePath });
+        return;
+      } catch (e) {
+        lastErr = e;
+        if (attempt < maxAttempts && !dead) {
+          await sleep(800);
+        }
+      }
     }
+    console.warn('Encrypted shot upload error:', lastErr);
+    toast(`Could not sync photo ${index + 1} — check connection.`);
   }
 
   async function capture(indices, synced = false, countdownOverride = null) {
@@ -2065,11 +2115,13 @@ export function couple(root) {
     const isFull = indices.length === count;
 
     if (isFull) {
+      if (isLiveMode()) partnerExpectedCount = count;
       myShots = Array(count).fill(null);
       myShotPaths = Array(count).fill('');
       myDataUrls = [];
       mySelected = [0, 1, 2, 3];
       paintDots();
+      updateStatusUI();
     }
 
     shutter.textContent = 'CANCEL';
@@ -2171,7 +2223,7 @@ export function couple(root) {
     }
     const cdSec = cfg.get().countdown;
     if (isLiveMode() && connected && plan.length === count) {
-      bcast('sync-shoot', { countdown: cdSec });
+      bcast('sync-shoot', { countdown: cdSec, appVersion: APP_VERSION, shotsCount: count });
       capture(plan, true, cdSec);
     } else {
       capture(plan, false, cdSec);
@@ -2504,6 +2556,12 @@ export function couple(root) {
     try {
       const a = (q('#nameA')?.value || '').trim();
       const b = (q('#nameB')?.value || '').trim();
+      const stripBlob = await toBlob();
+      const editData = {
+        version: 1,
+        options: { ...getStripOptions() },
+        shots: getCombinedImgs().map(im => canvasToDataUrl(im, 720, 0.85))
+      };
       const res = await mem.add({
         id: crypto.randomUUID(),
         ts: Date.now(),
@@ -2511,7 +2569,8 @@ export function couple(root) {
         names: (a || b) ? [a, b] : [],
         caption: o.caption.trim(),
         date: o.date,
-        blob: await toBlob()
+        blob: stripBlob,
+        editData
       });
       toast(
         res?.cloud
@@ -2528,7 +2587,7 @@ export function couple(root) {
   const vis = () => {
     if (!document.hidden && isLiveMode() && channel) {
       try {
-        channel.track({ clientId, name: myName || 'Partner', ts: Date.now() });
+        channel.track({ clientId, name: myName || 'Partner', ts: Date.now(), appVersion: APP_VERSION, shotsCount: count });
       } catch {}
       syncPresence();
     } else if (document.hidden && cfg.get().pauseHidden && stream && !busy) {
