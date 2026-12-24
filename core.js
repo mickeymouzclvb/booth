@@ -15,7 +15,7 @@ import {
   uploadStripToCloud,
   fetchCloudMemories,
   deleteCloudMemory
-} from './cloud.js?v=44';
+} from './cloud.js?v=45';
 
 export const $ = (s, r = document) =>
   r.querySelector(s);
@@ -1052,30 +1052,59 @@ export function drawSquare(
     Math.min(zoom || 1, 4)
   );
 
-  const cropSize =
-    Math.min(vw, vh) / safeZoom;
-
-  const sx = (vw - cropSize) / 2;
-  const sy = (vh - cropSize) / 2;
-
   ctx.save();
 
-  if (mirror) {
-    ctx.translate(size, 0);
-    ctx.scale(-1, 1);
-  }
+  if (safeZoom < 1) {
+    // Full-sensor wide 0.5x framing with soft blurred ambient fill (no harsh black bars!)
+    const coverScale = Math.max(size / vw, size / vh);
+    const csw = size / coverScale;
+    const csh = size / coverScale;
+    const csx = (vw - csw) / 2;
+    const csy = (vh - csh) / 2;
 
-  ctx.drawImage(
-    video,
-    sx,
-    sy,
-    cropSize,
-    cropSize,
-    0,
-    0,
-    size,
-    size
-  );
+    ctx.save();
+    ctx.filter = 'blur(16px) brightness(0.75)';
+    if (mirror) {
+      ctx.translate(size, 0);
+      ctx.scale(-1, 1);
+    }
+    ctx.drawImage(video, csx, csy, csw, csh, -14, -14, size + 28, size + 28);
+    ctx.filter = 'none';
+    ctx.restore();
+
+    const fitScale = Math.min(size / vw, size / vh);
+    const dw = Math.round(vw * fitScale);
+    const dh = Math.round(vh * fitScale);
+    const dx = Math.round((size - dw) / 2);
+    const dy = Math.round((size - dh) / 2);
+
+    if (mirror) {
+      ctx.translate(size, 0);
+      ctx.scale(-1, 1);
+    }
+    ctx.drawImage(video, 0, 0, vw, vh, dx, dy, dw, dh);
+  } else {
+    const cropSize = Math.min(vw, vh) / safeZoom;
+    const sx = (vw - cropSize) / 2;
+    const sy = (vh - cropSize) / 2;
+
+    if (mirror) {
+      ctx.translate(size, 0);
+      ctx.scale(-1, 1);
+    }
+
+    ctx.drawImage(
+      video,
+      sx,
+      sy,
+      cropSize,
+      cropSize,
+      0,
+      0,
+      size,
+      size
+    );
+  }
 
   ctx.restore();
 

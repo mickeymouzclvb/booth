@@ -312,10 +312,12 @@ export function drawVideoWithBackdrop(
   const vh = video?.videoHeight;
   if (!vw || !vh) return false;
 
-  const safeZ = Math.max(1, Math.min(zoom || 1, 4));
-  const scale = Math.max(dw / vw, dh / vh) * safeZ;
-  const sw = dw / scale;
-  const sh = dh / scale;
+  const safeZ = Math.max(0.5, Math.min(zoom || 1, 4));
+  const isWide = safeZ < 1;
+
+  const coverScale = Math.max(dw / vw, dh / vh) * (isWide ? 1 : safeZ);
+  const sw = dw / coverScale;
+  const sh = dh / coverScale;
   const sx = (vw - sw) / 2;
   const sy = (vh - sh) / 2;
 
@@ -324,7 +326,35 @@ export function drawVideoWithBackdrop(
     targetCtx.beginPath();
     targetCtx.rect(tx, ty, dw, dh);
     targetCtx.clip();
-    if (mirror) {
+
+    if (isWide) {
+      // Soft blurred ambient fill + full uncropped wide sensor view
+      targetCtx.save();
+      targetCtx.filter = 'blur(16px) brightness(0.75)';
+      if (mirror) {
+        targetCtx.translate(tx + dw, ty);
+        targetCtx.scale(-1, 1);
+        targetCtx.drawImage(video, sx, sy, sw, sh, -14, -14, dw + 28, dh + 28);
+      } else {
+        targetCtx.drawImage(video, sx, sy, sw, sh, tx - 14, ty - 14, dw + 28, dh + 28);
+      }
+      targetCtx.filter = 'none';
+      targetCtx.restore();
+
+      const fitScale = Math.min(dw / vw, dh / vh);
+      const fw = Math.round(vw * fitScale);
+      const fh = Math.round(vh * fitScale);
+      const fx = Math.round((dw - fw) / 2);
+      const fy = Math.round((dh - fh) / 2);
+
+      if (mirror) {
+        targetCtx.translate(tx + dw, ty);
+        targetCtx.scale(-1, 1);
+        targetCtx.drawImage(video, 0, 0, vw, vh, fx, fy, fw, fh);
+      } else {
+        targetCtx.drawImage(video, 0, 0, vw, vh, tx + fx, ty + fy, fw, fh);
+      }
+    } else if (mirror) {
       targetCtx.translate(tx + dw, ty);
       targetCtx.scale(-1, 1);
       targetCtx.drawImage(video, sx, sy, sw, sh, 0, 0, dw, dh);
@@ -381,20 +411,34 @@ export function drawVideoWithBackdrop(
     personCtx.translate(dw, 0);
     personCtx.scale(-1, 1);
   }
-  personCtx.drawImage(video, sx, sy, sw, sh, 0, 0, dw, dh);
-
-  // Feather mask slightly to smooth edges around hair
-  personCtx.globalCompositeOperation = 'destination-in';
-  personCtx.filter = 'blur(1.4px)';
 
   const mw = maskCanvas.width;
   const mh = maskCanvas.height;
-  const msx = sx * (mw / vw);
-  const msy = sy * (mh / vh);
-  const msw = sw * (mw / vw);
-  const msh = sh * (mh / vh);
 
-  personCtx.drawImage(maskCanvas, msx, msy, msw, msh, 0, 0, dw, dh);
+  if (isWide) {
+    // Pull the person back inside the virtual backdrop like a real 0.5x wide lens (zero black bars!)
+    const fitScale = Math.min(dw / vw, dh / vh) * 0.90;
+    const fw = Math.round(vw * fitScale);
+    const fh = Math.round(vh * fitScale);
+    const fx = Math.round((dw - fw) / 2);
+    // Anchor slightly toward bottom edge so shoulders stay grounded in the booth
+    const fy = Math.round(dh - fh);
+
+    personCtx.drawImage(video, 0, 0, vw, vh, fx, fy, fw, fh);
+    personCtx.globalCompositeOperation = 'destination-in';
+    personCtx.filter = 'blur(1.4px)';
+    personCtx.drawImage(maskCanvas, 0, 0, mw, mh, fx, fy, fw, fh);
+  } else {
+    personCtx.drawImage(video, sx, sy, sw, sh, 0, 0, dw, dh);
+    personCtx.globalCompositeOperation = 'destination-in';
+    personCtx.filter = 'blur(1.4px)';
+    const msx = sx * (mw / vw);
+    const msy = sy * (mh / vh);
+    const msw = sw * (mw / vw);
+    const msh = sh * (mh / vh);
+    personCtx.drawImage(maskCanvas, msx, msy, msw, msh, 0, 0, dw, dh);
+  }
+
   personCtx.filter = 'none';
   personCtx.globalCompositeOperation = 'source-over';
   personCtx.restore();

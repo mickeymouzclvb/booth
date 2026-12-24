@@ -25,22 +25,24 @@ import {
   canShare,
   tapToFocus,
   getCameraResolution,
+  setCameraZoom,
+  getCameraZoomRange,
   canvasToDataUrl,
   dataUrlToImage
-} from './core.js?v=44';
+} from './core.js?v=45';
 
 import {
   renderStrip,
   THEMES,
   FRAMES
-} from './strip.js?v=44';
+} from './strip.js?v=45';
 
 import {
   BACKDROPS,
   ensureSegmenter,
   isSegmenterReady,
   drawVideoWithBackdrop
-} from './backdrop.js?v=44';
+} from './backdrop.js?v=45';
 
 import {
   getVaultPassphrase,
@@ -48,11 +50,11 @@ import {
   uploadEncryptedRoomShot,
   downloadEncryptedRoomShot,
   deleteRoomShots
-} from './cloud.js?v=44';
+} from './cloud.js?v=45';
 
 import {
   sha256Hex
-} from './crypto.js?v=44';
+} from './crypto.js?v=45';
 
 const ERR = {
   NotAllowedError: 'Camera access is blocked. Allow camera access in your browser settings.',
@@ -157,6 +159,8 @@ export function couple(root) {
 
   let facing = S.facing || 'user';
   let zoom = 1;
+  let hardwareWideLens = false;
+  let hardwareZoomApplied = false;
   let filter = S.filter || 'none';
   let backdrop = S.backdrop || 'none';
   let flash = true;
@@ -605,7 +609,7 @@ export function couple(root) {
   }
 
   function getInviteUrl() {
-    return `${location.origin}${location.pathname}?v=44#/couple?room=${roomCode}`;
+    return `${location.origin}${location.pathname}?v=45#/couple?room=${roomCode}`;
   }
 
   async function copyText(text, okMsg) {
@@ -1373,18 +1377,43 @@ export function couple(root) {
 
   async function detectCameraInfo() {
     try {
-      const devs = await navigator.mediaDevices.enumerateDevices();
-      const wide = devs.some(d => d.kind === 'videoinput' && /ultra.?wide|0\.5|wide.?angle/i.test(d.label));
-      q('#zoomSeg [data-z="0.5"]').disabled = !wide;
+      // Keep 0.5x always enabled on BOTH front & back cameras!
+      q('#zoomSeg [data-z="0.5"]').disabled = false;
       const res = getCameraResolution(stream);
       const track = stream?.getVideoTracks?.()[0];
       const caps = track?.getCapabilities?.() || {};
       focusSupported = Array.isArray(caps.focusMode) && caps.focusMode.length > 0;
       updateExposureHint();
       q('#zoomHint').textContent = res.width && res.height
-        ? `Camera resolution: ${res.width} × ${res.height}.`
-        : 'Camera zoom depends on your device.';
+        ? `0.5× works on front & back cameras. (${res.width} × ${res.height})`
+        : '0.5× works on both front & back cameras.';
     } catch {}
+  }
+
+  async function openWideCamera() {
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    const wide = devices.find(d => d.kind === 'videoinput' && /ultra.?wide|0\.5|wide.?angle/i.test(d.label));
+    if (!wide) throw new Error('Ultra-wide lens not found');
+
+    stopCamera();
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: {
+        deviceId: { exact: wide.deviceId },
+        width: { ideal: 3840 },
+        height: { ideal: 2160 },
+        frameRate: { ideal: 30, max: 30 }
+      }
+    });
+    v.srcObject = stream;
+    await v.play();
+    if (dead) { stopCamera(); return; }
+    ready = true;
+    shutter.disabled = false;
+    q('#ph').hidden = true;
+    await applyCameraExposure();
+    await detectCameraInfo();
+    raf = requestAnimationFrame(loop);
   }
 
   function drawCoverVideo(ctx, vid, dx, dy, dw, dh, { mirror = false, z = 1 } = {}) {
@@ -1392,24 +1421,60 @@ export function couple(root) {
     const vh = vid.videoHeight;
     if (!vw || !vh) return;
 
-    const safeZ = Math.max(1, Math.min(z || 1, 4));
-    const scale = Math.max(dw / vw, dh / vh) * safeZ;
-    const sw = dw / scale;
-    const sh = dh / scale;
-    const sx = (vw - sw) / 2;
-    const sy = (vh - sh) / 2;
+    const safeZ = Math.max(0.5, Math.min(z || 1, 4));
 
     ctx.save();
     ctx.beginPath();
     ctx.rect(dx, dy, dw, dh);
     ctx.clip();
 
-    if (mirror) {
-      ctx.translate(dx + dw, dy);
-      ctx.scale(-1, 1);
-      ctx.drawImage(vid, sx, sy, sw, sh, 0, 0, dw, dh);
+    if (safeZ < 1) {
+      // Full-sensor wide 0.5x view with soft blurred ambient fill
+      const cScale = Math.max(dw / vw, dh / vh);
+      const csw = dw / cScale;
+      const csh = dh / cScale;
+      const csx = (vw - csw) / 2;
+      const csy = (vh - csh) / 2;
+
+      ctx.save();
+      ctx.filter = 'blur(14px) brightness(0.75)';
+      if (mirror) {
+        ctx.translate(dx + dw, dy);
+        ctx.scale(-1, 1);
+        ctx.drawImage(vid, csx, csy, csw, csh, -12, -12, dw + 24, dh + 24);
+      } else {
+        ctx.drawImage(vid, csx, csy, csw, csh, dx - 12, dy - 12, dw + 24, dh + 24);
+      }
+      ctx.filter = 'none';
+      ctx.restore();
+
+      const fitScale = Math.min(dw / vw, dh / vh);
+      const fw = Math.round(vw * fitScale);
+      const fh = Math.round(vh * fitScale);
+      const fx = Math.round((dw - fw) / 2);
+      const fy = Math.round((dh - fh) / 2);
+
+      if (mirror) {
+        ctx.translate(dx + dw, dy);
+        ctx.scale(-1, 1);
+        ctx.drawImage(vid, 0, 0, vw, vh, fx, fy, fw, fh);
+      } else {
+        ctx.drawImage(vid, 0, 0, vw, vh, dx + fx, dy + fy, fw, fh);
+      }
     } else {
-      ctx.drawImage(vid, sx, sy, sw, sh, dx, dy, dw, dh);
+      const scale = Math.max(dw / vw, dh / vh) * safeZ;
+      const sw = dw / scale;
+      const sh = dh / scale;
+      const sx = (vw - sw) / 2;
+      const sy = (vh - sh) / 2;
+
+      if (mirror) {
+        ctx.translate(dx + dw, dy);
+        ctx.scale(-1, 1);
+        ctx.drawImage(vid, sx, sy, sw, sh, 0, 0, dw, dh);
+      } else {
+        ctx.drawImage(vid, sx, sy, sw, sh, dx, dy, dw, dh);
+      }
     }
     ctx.restore();
   }
@@ -1437,17 +1502,19 @@ export function couple(root) {
       pv.height = h;
     }
 
+    const renderZoom = (zoom === 0.5 && (hardwareWideLens || hardwareZoomApplied)) ? 1 : zoom;
+
     // Left half: YOU (with optional AI virtual booth backdrop)
     if (backdrop !== 'none' && isSegmenterReady()) {
       drawVideoWithBackdrop(pctx, v, 0, 0, half, h, {
         backdrop,
         mirror: facing === 'user',
-        zoom: zoom === 0.5 ? 1 : zoom
+        zoom: renderZoom
       });
     } else {
       drawCoverVideo(pctx, v, 0, 0, half, h, {
         mirror: facing === 'user',
-        z: zoom === 0.5 ? 1 : zoom
+        z: renderZoom
       });
     }
     if (filter !== 'none') {
@@ -1567,14 +1634,16 @@ export function couple(root) {
       pv.width = 480;
       pv.height = 480;
     }
+    const renderZoom = (zoom === 0.5 && (hardwareWideLens || hardwareZoomApplied)) ? 1 : zoom;
+
     if (backdrop !== 'none' && isSegmenterReady()) {
       drawVideoWithBackdrop(pctx, v, 0, 0, 480, 480, {
         backdrop,
         mirror: facing === 'user',
-        zoom: zoom === 0.5 ? 1 : zoom
+        zoom: renderZoom
       });
     } else {
-      drawSquare(pctx, v, 480, { mirror: facing === 'user', zoom: zoom === 0.5 ? 1 : zoom });
+      drawSquare(pctx, v, 480, { mirror: facing === 'user', zoom: renderZoom });
     }
     applyFilter(pctx, 480, 480, filter);
     applyBrightness(pctx, 480);
@@ -1587,15 +1656,17 @@ export function couple(root) {
     c.width = n;
     c.height = n;
     const ctx = c.getContext('2d', { willReadFrequently: true });
+    const renderZoom = (zoom === 0.5 && (hardwareWideLens || hardwareZoomApplied)) ? 1 : zoom;
+
     if (backdrop !== 'none' && isSegmenterReady()) {
       drawVideoWithBackdrop(ctx, v, 0, 0, n, n, {
         backdrop,
         mirror: facing === 'user',
-        zoom: zoom === 0.5 ? 1 : zoom,
+        zoom: renderZoom,
         force: true
       });
     } else {
-      drawSquare(ctx, v, n, { mirror: facing === 'user', zoom: zoom === 0.5 ? 1 : zoom });
+      drawSquare(ctx, v, n, { mirror: facing === 'user', zoom: renderZoom });
     }
     applyFilter(ctx, n, n, filter);
     applyBrightness(ctx, n);
@@ -1750,6 +1821,8 @@ export function couple(root) {
   q('#flip').onclick = () => {
     facing = facing === 'user' ? 'environment' : 'user';
     zoom = 1;
+    hardwareWideLens = false;
+    hardwareZoomApplied = false;
     updateZoomButtons();
     if (stream) startCamera();
   };
@@ -1758,16 +1831,68 @@ export function couple(root) {
     [...q('#zoomSeg').children].forEach(b => b.classList.toggle('on', Number(b.dataset.z) === zoom));
   }
 
-  q('#zoomSeg').onclick = e => {
+  q('#zoomSeg').onclick = async e => {
     const b = e.target.closest('button');
     if (!b || b.disabled || busy) return;
     const z = Number(b.dataset.z);
-    if (z === 0.5 && facing !== 'environment') {
-      toast('0.5× is available only on the rear camera.');
+
+    if (z === 0.5) {
+      // Priority 1: optical hardware ultra-wide zoom range if supported
+      const range = stream ? getCameraZoomRange(stream) : null;
+      if (range && Number(range.min) <= 0.75) {
+        const applied = await setCameraZoom(stream, range.min);
+        if (applied) {
+          zoom = 0.5;
+          hardwareZoomApplied = true;
+          hardwareWideLens = false;
+          updateZoomButtons();
+          q('#zoomHint').textContent = 'Optical 0.5× wide lens active!';
+          toast('Optical 0.5× wide lens active!');
+          return;
+        }
+      }
+
+      // Priority 2: dedicated rear ultra-wide camera lens if available
+      if (facing === 'environment') {
+        try {
+          await openWideCamera();
+          zoom = 0.5;
+          hardwareWideLens = true;
+          hardwareZoomApplied = false;
+          updateZoomButtons();
+          q('#zoomHint').textContent = 'Rear ultra-wide 0.5× lens active!';
+          toast('Ultra-wide camera active!');
+          return;
+        } catch {}
+      }
+
+      // Priority 3: full-sensor wide-angle 0.5x (works on EVERY front & back camera!)
+      zoom = 0.5;
+      hardwareWideLens = false;
+      hardwareZoomApplied = false;
+      updateZoomButtons();
+      q('#zoomHint').textContent = 'Wide-angle 0.5× active (full camera view).';
+      toast('0.5× wide view active!');
       return;
     }
+
+    if (hardwareWideLens && stream) {
+      hardwareWideLens = false;
+      hardwareZoomApplied = false;
+      zoom = z;
+      updateZoomButtons();
+      await startCamera();
+      return;
+    }
+
+    if (hardwareZoomApplied && stream) {
+      await setCameraZoom(stream, 1).catch(() => {});
+      hardwareZoomApplied = false;
+    }
+
     zoom = z;
     updateZoomButtons();
+    q('#zoomHint').textContent = `Camera zoom: ${z}×`;
   };
 
   async function activateBackdrop(key) {

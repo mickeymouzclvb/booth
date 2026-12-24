@@ -25,21 +25,23 @@ import {
   share,
   canShare,
   tapToFocus,
-  getCameraResolution
-} from './core.js?v=44';
+  getCameraResolution,
+  setCameraZoom,
+  getCameraZoomRange
+} from './core.js?v=45';
 
 import {
   renderStrip,
   THEMES,
   FRAMES
-} from './strip.js?v=44';
+} from './strip.js?v=45';
 
 import {
   BACKDROPS,
   ensureSegmenter,
   isSegmenterReady,
   drawVideoWithBackdrop
-} from './backdrop.js?v=44';
+} from './backdrop.js?v=45';
 
 const POSE_PROMPTS = [
   'Strike a pose!',
@@ -102,6 +104,8 @@ export function solo(root) {
 
   let facing = S.facing || 'user';
   let zoom = 1;
+  let hardwareWideLens = false;
+  let hardwareZoomApplied = false;
   let filter = S.filter || 'none';
   let backdrop = S.backdrop || 'none';
   let flash = true;
@@ -1007,7 +1011,8 @@ export function solo(root) {
       const button =
         q('#zoomSeg [data-z="0.5"]');
 
-      button.disabled = !wideAvailable;
+      // Always keep 0.5x enabled on BOTH front & back cameras!
+      button.disabled = false;
 
       const resolution =
         getCameraResolution(stream);
@@ -1030,8 +1035,8 @@ export function solo(root) {
       updateExposureHint();
 
       q('#zoomHint').textContent = wideAvailable
-        ? `Ultra-wide camera detected. Camera resolution: ${resolutionText}.`
-        : `Camera resolution: ${resolutionText}. Zoom depends on your device.`;
+        ? `Ultra-wide lens available. Camera resolution: ${resolutionText}.`
+        : `0.5× wide view works on both front & back cameras. (${resolutionText})`;
 
     } catch {
       q('#exposureHint').textContent =
@@ -1123,16 +1128,18 @@ export function solo(root) {
 
     last = t;
 
+    const renderZoom = (zoom === 0.5 && (hardwareWideLens || hardwareZoomApplied)) ? 1 : zoom;
+
     if (backdrop !== 'none' && isSegmenterReady()) {
       drawVideoWithBackdrop(pctx, v, 0, 0, 480, 480, {
         backdrop,
         mirror: facing === 'user',
-        zoom: zoom === 0.5 ? 1 : zoom
+        zoom: renderZoom
       });
     } else {
       drawSquare(pctx, v, 480, {
         mirror: facing === 'user',
-        zoom: zoom === 0.5 ? 1 : zoom
+        zoom: renderZoom
       });
     }
 
@@ -1179,17 +1186,19 @@ export function solo(root) {
       willReadFrequently: true
     });
 
+    const renderZoom = (zoom === 0.5 && (hardwareWideLens || hardwareZoomApplied)) ? 1 : zoom;
+
     if (backdrop !== 'none' && isSegmenterReady()) {
       drawVideoWithBackdrop(context, v, 0, 0, n, n, {
         backdrop,
         mirror: facing === 'user',
-        zoom: zoom === 0.5 ? 1 : zoom,
+        zoom: renderZoom,
         force: true
       });
     } else {
       drawSquare(context, v, n, {
         mirror: facing === 'user',
-        zoom: zoom === 0.5 ? 1 : zoom
+        zoom: renderZoom
       });
     }
 
@@ -1342,6 +1351,8 @@ export function solo(root) {
       : 'user';
 
     zoom = 1;
+    hardwareWideLens = false;
+    hardwareZoomApplied = false;
 
     updateZoomButtons();
 
@@ -1379,51 +1390,62 @@ export function solo(root) {
     }
 
     if (value === 0.5) {
-      if (facing !== 'environment') {
-        toast(
-          '0.5× is available only with the rear camera.'
-        );
-
-        return;
+      // Priority 1: optical hardware ultra-wide zoom range if supported
+      const range = stream ? getCameraZoomRange(stream) : null;
+      if (range && Number(range.min) <= 0.75) {
+        const applied = await setCameraZoom(stream, range.min);
+        if (applied) {
+          zoom = 0.5;
+          hardwareZoomApplied = true;
+          hardwareWideLens = false;
+          updateZoomButtons();
+          q('#zoomHint').textContent = 'Optical 0.5× wide lens active!';
+          toast('Optical 0.5× wide lens active!');
+          return;
+        }
       }
 
-      try {
-        zoom = 0.5;
-
-        await openWideCamera();
-
-        updateZoomButtons();
-
-        toast(
-          'Ultra-wide camera selected.'
-        );
-
-      } catch {
-        zoom = 1;
-
-        updateZoomButtons();
-
-        toast(
-          'Could not open an ultra-wide camera on this device.'
-        );
+      // Priority 2: dedicated rear ultra-wide camera lens if available
+      if (facing === 'environment') {
+        try {
+          await openWideCamera();
+          zoom = 0.5;
+          hardwareWideLens = true;
+          hardwareZoomApplied = false;
+          updateZoomButtons();
+          q('#zoomHint').textContent = 'Rear ultra-wide 0.5× lens active!';
+          toast('Ultra-wide camera active!');
+          return;
+        } catch {}
       }
 
+      // Priority 3: full-sensor wide-angle 0.5x (works on EVERY front & back camera!)
+      zoom = 0.5;
+      hardwareWideLens = false;
+      hardwareZoomApplied = false;
+      updateZoomButtons();
+      q('#zoomHint').textContent = 'Wide-angle 0.5× active (full camera view).';
+      toast('0.5× wide view active!');
       return;
     }
 
-    if (zoom === 0.5 && stream) {
+    if (hardwareWideLens && stream) {
+      hardwareWideLens = false;
+      hardwareZoomApplied = false;
       zoom = value;
-
       updateZoomButtons();
-
       await start();
-
       return;
+    }
+
+    if (hardwareZoomApplied && stream) {
+      await setCameraZoom(stream, 1).catch(() => {});
+      hardwareZoomApplied = false;
     }
 
     zoom = value;
-
     updateZoomButtons();
+    q('#zoomHint').textContent = `Camera zoom: ${value}×`;
   };
 
 
