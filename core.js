@@ -15,7 +15,7 @@ import {
   uploadStripToCloud,
   fetchCloudMemories,
   deleteCloudMemory
-} from './cloud.js?v=43';
+} from './cloud.js?v=44';
 
 export const $ = (s, r = document) =>
   r.querySelector(s);
@@ -35,7 +35,8 @@ export const today = () =>
 
 const DEF = {
   facing: 'user',
-  countdown: 3,
+  countdown: 10,
+  countdownV: 2,
   filter: 'vintage',
   backdrop: 'none',
   sound: true,
@@ -51,12 +52,18 @@ const DEF = {
 export const cfg = {
   get() {
     try {
-      return {
-        ...DEF,
-        ...JSON.parse(
-          localStorage.getItem('booth.settings') || '{}'
-        )
-      };
+      const saved = JSON.parse(
+        localStorage.getItem('booth.settings') || '{}'
+      ) || {};
+      const merged = { ...DEF, ...saved };
+      if ((Number(saved.countdownV) || 0) < 2) {
+        merged.countdown = 10;
+        merged.countdownV = 2;
+        try {
+          localStorage.setItem('booth.settings', JSON.stringify(merged));
+        } catch {}
+      }
+      return merged;
     } catch {
       return { ...DEF };
     }

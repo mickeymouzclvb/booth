@@ -26,20 +26,20 @@ import {
   canShare,
   tapToFocus,
   getCameraResolution
-} from './core.js?v=43';
+} from './core.js?v=44';
 
 import {
   renderStrip,
   THEMES,
   FRAMES
-} from './strip.js?v=43';
+} from './strip.js?v=44';
 
 import {
   BACKDROPS,
   ensureSegmenter,
   isSegmenterReady,
   drawVideoWithBackdrop
-} from './backdrop.js?v=43';
+} from './backdrop.js?v=44';
 
 const POSE_PROMPTS = [
   'Strike a pose!',
@@ -285,13 +285,19 @@ export function solo(root) {
 
           </div>
 
+          <label>Countdown timer</label>
+          <div class="seg" id="cdSeg">
+            <button type="button" data-c="3" class="${S.countdown === 3 ? 'on' : ''}">3 s</button>
+            <button type="button" data-c="5" class="${S.countdown === 5 ? 'on' : ''}">5 s</button>
+            <button type="button" data-c="10" class="${S.countdown === 10 ? 'on' : ''}">10 s</button>
+          </div>
+
           <button class="shutter" id="shutter" disabled>
             ● START 8 PHOTOS
           </button>
 
-          <p class="hint">
-            ${S.countdown}s countdown before every shot.
-            Take your time and enjoy your session.
+          <p class="hint" id="cdHint">
+            ${S.countdown}s countdown before every shot — plenty of time to pose!
           </p>
 
         </div>
@@ -1462,6 +1468,15 @@ export function solo(root) {
     const b = e.target.closest('button[data-bg]');
     if (!b) return;
     activateBackdrop(b.dataset.bg);
+  };
+
+  q('#cdSeg').onclick = e => {
+    const b = e.target.closest('button[data-c]');
+    if (!b) return;
+    const sec = Number(b.dataset.c);
+    cfg.set({ countdown: sec, countdownV: 2 });
+    [...q('#cdSeg').children].forEach(x => x.classList.toggle('on', x === b));
+    q('#cdHint').textContent = `${sec}s countdown before every shot — plenty of time to pose!`;
   };
 
   q('#filt').onchange = e => {

@@ -27,20 +27,20 @@ import {
   getCameraResolution,
   canvasToDataUrl,
   dataUrlToImage
-} from './core.js?v=43';
+} from './core.js?v=44';
 
 import {
   renderStrip,
   THEMES,
   FRAMES
-} from './strip.js?v=43';
+} from './strip.js?v=44';
 
 import {
   BACKDROPS,
   ensureSegmenter,
   isSegmenterReady,
   drawVideoWithBackdrop
-} from './backdrop.js?v=43';
+} from './backdrop.js?v=44';
 
 import {
   getVaultPassphrase,
@@ -48,11 +48,11 @@ import {
   uploadEncryptedRoomShot,
   downloadEncryptedRoomShot,
   deleteRoomShots
-} from './cloud.js?v=43';
+} from './cloud.js?v=44';
 
 import {
   sha256Hex
-} from './crypto.js?v=43';
+} from './crypto.js?v=44';
 
 const ERR = {
   NotAllowedError: 'Camera access is blocked. Allow camera access in your browser settings.',
@@ -404,8 +404,15 @@ export function couple(root) {
               <button class="tog on" id="flashT">⚡ Flash: On</button>
             </div>
 
+            <label>Countdown timer</label>
+            <div class="seg" id="cdSeg">
+              <button type="button" data-c="3" class="${S.countdown === 3 ? 'on' : ''}">3 s</button>
+              <button type="button" data-c="5" class="${S.countdown === 5 ? 'on' : ''}">5 s</button>
+              <button type="button" data-c="10" class="${S.countdown === 10 ? 'on' : ''}">10 s</button>
+            </div>
+
             <button class="shutter" id="shutter" disabled>● START 4 PHOTOS</button>
-            <p class="hint">${S.countdown}s countdown before each shot. Smile together!</p>
+            <p class="hint" id="cdHint">${S.countdown}s countdown before every shot — plenty of time to pose!</p>
           </div>
         </div>
 
@@ -598,7 +605,7 @@ export function couple(root) {
   }
 
   function getInviteUrl() {
-    return `${location.origin}${location.pathname}?v=43#/couple?room=${roomCode}`;
+    return `${location.origin}${location.pathname}?v=44#/couple?room=${roomCode}`;
   }
 
   async function copyText(text, okMsg) {
@@ -837,7 +844,7 @@ export function couple(root) {
     ch.on('broadcast', { event: 'sync-shoot' }, ({ payload }) => {
       if (dead || !pinVerified || !payload) return;
       if (ready && !busy) {
-        const cdSec = Math.max(2, Math.min(10, Number(payload.countdown) || cfg.get().countdown));
+        const cdSec = Math.max(2, Math.min(15, Number(payload.countdown) || cfg.get().countdown));
         toast(`${partnerName || 'Your partner'} started the countdown! Pose together! ♥`);
         capture([0, 1, 2, 3], true, cdSec);
       } else if (!ready) {
@@ -1804,6 +1811,15 @@ export function couple(root) {
     const b = e.target.closest('button[data-bg]');
     if (!b) return;
     activateBackdrop(b.dataset.bg);
+  };
+
+  q('#cdSeg').onclick = e => {
+    const b = e.target.closest('button[data-c]');
+    if (!b) return;
+    const sec = Number(b.dataset.c);
+    cfg.set({ countdown: sec, countdownV: 2 });
+    [...q('#cdSeg').children].forEach(x => x.classList.toggle('on', x === b));
+    q('#cdHint').textContent = `${sec}s countdown before every shot — plenty of time to pose!`;
   };
 
   q('#filt').onchange = e => { filter = e.target.value; cfg.set({ filter }); };
