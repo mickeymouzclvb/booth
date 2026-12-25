@@ -1,5 +1,5 @@
-import {$,cfg,toast,confirmDlg,dialog,download,mem,FILTERS,dataUrlToImage} from './core.js?v=48';
-import {fmtDate,renderStrip,THEMES,FRAMES} from './strip.js?v=48';
+import {$,cfg,toast,confirmDlg,dialog,download,mem,FILTERS,dataUrlToImage} from './core.js?v=49';
+import {fmtDate,renderStrip,THEMES,FRAMES} from './strip.js?v=49';
 import {
   isCloudConfigured,
   isSignedIn,
@@ -11,7 +11,122 @@ import {
   signOutAndLock,
   testCloudConnection,
   downloadUrl
-} from './cloud.js?v=48';
+} from './cloud.js?v=49';
+
+let deferredInstallPrompt = null;
+
+export function isStandaloneApp() {
+  return Boolean(
+    (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) ||
+    window.navigator.standalone === true
+  );
+}
+
+export function isInAppBrowser() {
+  return /FBAN|FBAV|Instagram|Messenger|Line/i.test(navigator.userAgent || '');
+}
+
+export function setDeferredInstallPrompt(ev) {
+  deferredInstallPrompt = ev || null;
+}
+
+export function canNativeInstall() {
+  return Boolean(deferredInstallPrompt);
+}
+
+export function openInstallAppModal() {
+  const inApp = isInAppBrowser();
+  const hasNative = Boolean(deferredInstallPrompt);
+  const d = dialog(`
+    <div class="install-modal">
+      <div class="install-app-preview">
+        <img src="icons/apple-touch-icon.png?v=49" alt="BOOTH app icon" width="72" height="72">
+        <div>
+          <p class="eyebrow" style="margin:0 0 2px">Home Screen App</p>
+          <h3 style="margin:0">BOOTH</h3>
+          <span class="muted">Opens full-screen like a real app</span>
+        </div>
+      </div>
+
+      ${hasNative ? `
+        <p class="muted" style="margin:12px 0">Install BOOTH right onto your Home Screen with the photobooth logo.</p>
+        <div class="actions wrap">
+          <button type="button" class="btn" id="inNativeBtn">Install BOOTH App</button>
+          <button type="button" class="btn ghost" id="inCloseBtn">Close</button>
+        </div>
+      ` : inApp ? `
+        <p class="edit-note" style="margin:12px 0">You’re currently inside an in-app browser (like Messenger). Open BOOTH in <strong>Safari</strong> first to add it to your Home Screen:</p>
+        <ol class="install-steps">
+          <li>Tap <strong>•••</strong> or the <strong>Compass / Share</strong> button at the bottom corner.</li>
+          <li>Choose <strong>Open in Safari</strong> (or Copy Link and paste into Safari).</li>
+          <li>In Safari, tap <strong>Share (↑)</strong> → <strong>Add to Home Screen</strong> → <strong>Add</strong>.</li>
+        </ol>
+        <div class="actions wrap">
+          <button type="button" class="btn" id="inCloseBtn">Got it</button>
+        </div>
+      ` : `
+        <p class="muted" style="margin:12px 0 8px">Add BOOTH to your iPhone Home Screen in 3 quick taps:</p>
+        <ol class="install-steps">
+          <li>Tap the <strong>Share</strong> button (square with arrow ↑) in Safari.</li>
+          <li>Scroll down and tap <strong>Add to Home Screen</strong>.</li>
+          <li>Tap <strong>Add</strong> — BOOTH appears on your Home Screen with the photobooth logo and opens full-screen!</li>
+        </ol>
+        <div class="actions wrap">
+          <button type="button" class="btn" id="inCloseBtn">Got it</button>
+        </div>
+      `}
+    </div>
+  `);
+
+  const nativeBtn = $('#inNativeBtn', d);
+  if (nativeBtn) {
+    nativeBtn.onclick = async () => {
+      if (!deferredInstallPrompt) {
+        d.close();
+        return;
+      }
+      try {
+        await deferredInstallPrompt.prompt();
+        const choice = await deferredInstallPrompt.userChoice;
+        if (choice?.outcome === 'accepted') {
+          deferredInstallPrompt = null;
+          toast('BOOTH added to your Home Screen! ♥');
+        }
+      } catch {}
+      d.close();
+    };
+  }
+  $('#inCloseBtn', d).onclick = () => d.close();
+  return d;
+}
+
+function installBannerHtml() {
+  if (isStandaloneApp()) return '';
+  try {
+    if (sessionStorage.getItem('booth.installDismissed') === '1') return '';
+  } catch {}
+  return `
+    <div class="install-banner" id="installBanner">
+      <img src="icons/apple-touch-icon.png?v=49" alt="BOOTH icon" width="44" height="44">
+      <div class="install-banner-text">
+        <strong>Get the BOOTH App</strong>
+        <span>Add to your Home Screen from Safari</span>
+      </div>
+      <button type="button" class="btn brass" id="ibOpen">Add App</button>
+      <button type="button" class="ib-close" id="ibClose" aria-label="Dismiss">×</button>
+    </div>
+  `;
+}
+
+function wireInstallBanner(scope) {
+  const banner = $('#installBanner', scope);
+  if (!banner) return;
+  $('#ibOpen', banner).onclick = () => openInstallAppModal();
+  $('#ibClose', banner).onclick = () => {
+    try { sessionStorage.setItem('booth.installDismissed', '1'); } catch {}
+    banner.remove();
+  };
+}
 
 const THEME_COLORS = {
   xmas: 'linear-gradient(135deg,#A8262E 0%,#6E141A 52%,#1D5E36 100%)',
@@ -447,9 +562,12 @@ export function privateGate(root, onUnlocked) {
           <button class="btn full-btn" type="submit" id="gSignIn" style="margin-top:10px">Unlock BOOTH ♥</button>
           <button class="btn ghost full-btn" type="button" id="gSignUp" style="margin-top:8px">First time? Create Couple Account</button>
         </form>
+        ${!isStandaloneApp() ? `<button class="btn ghost full-btn" type="button" id="gInstall" style="margin-top:12px">📲 Add BOOTH to Home Screen</button>` : ''}
       </div>
     </section>
   `;
+
+  $('#gInstall', root)?.addEventListener('click', () => openInstallAppModal());
 
   const status = $('#gStatus', root);
   const run = async (fn) => {
@@ -488,7 +606,7 @@ const imgSrc=m=>m.imageUrl||(m.blob?track(m.blob):'');
 const freeUrls=()=>{urls.forEach(URL.revokeObjectURL);urls=[]};
 
 export async function home(root){
-  root.innerHTML=`<section class="page hero"><div><p class="eyebrow">A vintage photobooth, anywhere · New Christmas strips</p>
+  root.innerHTML=`${installBannerHtml()}<section class="page hero"><div><p class="eyebrow">A vintage photobooth, anywhere · New Christmas strips</p>
   <h1>Some moments deserve to be kept forever.</h1><p class="lead">Whether we’re together or miles apart, every picture becomes a memory worth keeping.</p>
   <div class="cta"><a class="btn" href="#/solo">Start taking photos</a><a class="btn ghost" href="#/couple">Open Couple Booth ♥</a></div></div>
   <div class="hero-art" aria-hidden="true"><div class="marq"><i></i><i></i><i></i><i></i><i></i></div><div class="frames"><span>1</span><span>2</span><span>3</span><span>4</span></div><small>four shots · one strip</small></div></section>
@@ -496,6 +614,7 @@ export async function home(root){
   <section class="page"><div class="card ldr"><p class="eyebrow">Made for long distance</p><h2>Two cameras. Two places. One strip.</h2>
   <div class="steps"><div><b>1</b><p>Start a live room — see each other <strong>side-by-side live</strong> with a synced countdown, or send a <code>.booth</code> pack anytime.</p></div><div><b>2</b><p>Pose together in real time with realistic flash, shutter, and Christmas red &amp; green frames.</p></div><div><b>3</b><p>Save to your permanent <strong>Shared Cloud Memories</strong> so both of you see every strip anytime.</p></div></div>
   <a class="btn" href="#/couple">Open Couple Booth ♥</a></div></section>`;
+  wireInstallBanner(root);
   let all=[];try{all=(await mem.all()).sort((a,b)=>b.ts-a.ts).slice(0,3)}catch{}
   const r=$('#recent',root);
   r.innerHTML=all.length?'':`<div class="empty"><h3>Nothing here yet</h3><p>Your saved strips will appear here.</p><a class="btn" href="#/solo">Take your first strip</a></div>`;
@@ -657,6 +776,15 @@ export function settings(root){
       <button class="btn ghost" type="button" id="cl-save">Save Advanced Config</button>
     </div>
   </details></div>
+  <div class="card set"><h2>Home Screen App (iPhone &amp; Android)</h2>
+  <div class="install-card-row">
+    <img src="icons/apple-touch-icon.png?v=49" alt="BOOTH app logo" width="56" height="56">
+    <div>
+      <strong>${isStandaloneApp()?'✓ Running as an installed Home Screen App!':'Install BOOTH with the photobooth logo'}</strong>
+      <p class="muted" style="margin:2px 0 0">${isStandaloneApp()?'Enjoy BOOTH full-screen anytime right from your Home Screen.':'Add it in Safari on iPhone or Chrome on Android so it opens full-screen like an app.'}</p>
+    </div>
+  </div>
+  ${isStandaloneApp()?'':'<button class="btn" type="button" id="s-install" style="margin-top:12px">📲 Add to Home Screen</button>'}</div>
   <div class="card set"><h2>Camera</h2><label>Default camera</label><div class="seg" id="s-face"><button data-v="user">Front</button><button data-v="environment">Rear</button></div>
   <label>Countdown</label><div class="seg" id="s-cd"><button data-v="3">3 s</button><button data-v="5">5 s</button><button data-v="10">10 s</button></div>
   <label for="s-f">Default filter</label><select id="s-f">${Object.entries(FILTERS).map(([k,f])=>`<option value="${k}">${f.n}</option>`).join('')}</select>
@@ -664,6 +792,7 @@ export function settings(root){
   <div class="card set"><h2>Privacy</h2><label class="chk"><input type="checkbox" id="s-pause"> Turn the camera off when I switch tabs or apps</label>
   <p class="muted">The camera is also switched off whenever you leave the booth or review your strip.</p></div>
   <div class="card set"><h2>Storage</h2><p id="s-info" class="muted">Checking…</p><button class="btn ghost danger" id="s-clear">Clear local data</button></div></section>`;
+  $('#s-install',root)?.addEventListener('click',()=>openInstallAppModal());
   const seg=(id,key,num)=>{const e=$(id,root);const mark=()=>[...e.children].forEach(b=>b.classList.toggle('on',b.dataset.v==String(cfg.get()[key])));mark();e.onclick=ev=>{const b=ev.target.closest('button');if(!b)return;cfg.set({[key]:num?+b.dataset.v:b.dataset.v});mark();toast('Saved.')}};
   seg('#s-face','facing');seg('#s-cd','countdown',true);
   $('#s-f',root).value=c.filter;$('#s-f',root).onchange=e=>{cfg.set({filter:e.target.value});toast('Saved.')};

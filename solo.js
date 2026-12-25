@@ -29,20 +29,20 @@ import {
   setCameraZoom,
   getCameraZoomRange,
   canvasToDataUrl
-} from './core.js?v=48';
+} from './core.js?v=49';
 
 import {
   renderStrip,
   THEMES,
   FRAMES
-} from './strip.js?v=48';
+} from './strip.js?v=49';
 
 import {
   BACKDROPS,
   ensureSegmenter,
   isSegmenterReady,
   drawVideoWithBackdrop
-} from './backdrop.js?v=48';
+} from './backdrop.js?v=49';
 
 const POSE_PROMPTS = [
   'Strike a pose!',

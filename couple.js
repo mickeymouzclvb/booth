@@ -31,20 +31,20 @@ import {
   getCameraZoomRange,
   canvasToDataUrl,
   dataUrlToImage
-} from './core.js?v=48';
+} from './core.js?v=49';
 
 import {
   renderStrip,
   THEMES,
   FRAMES
-} from './strip.js?v=48';
+} from './strip.js?v=49';
 
 import {
   BACKDROPS,
   ensureSegmenter,
   isSegmenterReady,
   drawVideoWithBackdrop
-} from './backdrop.js?v=48';
+} from './backdrop.js?v=49';
 
 import {
   getVaultPassphrase,
@@ -52,11 +52,11 @@ import {
   uploadEncryptedRoomShot,
   downloadEncryptedRoomShot,
   deleteRoomShots
-} from './cloud.js?v=48';
+} from './cloud.js?v=49';
 
 import {
   sha256Hex
-} from './crypto.js?v=48';
+} from './crypto.js?v=49';
 
 const ERR = {
   NotAllowedError: 'Camera access is blocked. Allow camera access in your browser settings.',
@@ -99,7 +99,7 @@ const THEME_COLORS = {
 };
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-const APP_VERSION = 48;
+const APP_VERSION = 49;
 
 function makeRoomCode() {
   let out = '';
@@ -670,7 +670,7 @@ export function couple(root) {
   }
 
   function getInviteUrl() {
-    return `${location.origin}${location.pathname}?v=48#/couple?room=${roomCode}`;
+    return `${location.origin}${location.pathname}?v=49#/couple?room=${roomCode}`;
   }
 
   async function copyText(text, okMsg) {

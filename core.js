@@ -17,7 +17,7 @@ import {
   deleteCloudMemory,
   fetchEncryptedEditData,
   updateCloudMemoryMeta
-} from './cloud.js?v=48';
+} from './cloud.js?v=49';
 
 export const $ = (s, r = document) =>
   r.querySelector(s);

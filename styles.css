@@ -36,6 +36,7 @@ html {
   scroll-behavior: smooth;
   scroll-padding-top: 80px;
   background: #17110D;
+  overscroll-behavior-y: none;
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
 }
@@ -52,6 +53,7 @@ body {
   color: var(--cream);
   font: 16px/1.6 var(--body);
   overflow-x: hidden;
+  overscroll-behavior-y: none;
 
   background:
     radial-gradient(rgba(0,0,0,.35),transparent 60%),
@@ -857,6 +859,149 @@ textarea {
 
 .bg-status {
   margin-top: -4px;
+}
+
+/* HOME SCREEN APP INSTALL UI */
+
+.install-btn {
+  margin-left: 6px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(217,164,65,.48);
+  background: rgba(166,48,58,.24);
+  color: var(--cream);
+  font: 700 11px var(--display);
+  letter-spacing: .8px;
+  white-space: nowrap;
+  transition: background .15s, border-color .15s;
+}
+
+.install-btn:hover {
+  border-color: var(--brass);
+  background: rgba(166,48,58,.38);
+}
+
+.install-banner {
+  max-width: 1080px;
+  margin: 14px auto -12px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(217,164,65,.38);
+  background: rgba(46,33,25,.94);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  box-shadow: 0 10px 30px rgba(0,0,0,.35);
+}
+
+.install-banner img {
+  width: 44px;
+  height: 44px;
+  border-radius: 11px;
+  flex: 0 0 44px;
+  border: 1px solid rgba(217,164,65,.35);
+  box-shadow: 0 4px 12px rgba(0,0,0,.45);
+}
+
+.install-banner-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.install-banner-text strong {
+  font: 700 13px var(--display);
+  letter-spacing: .6px;
+  color: var(--cream);
+}
+
+.install-banner-text span {
+  font-size: 12px;
+  color: var(--smoke);
+}
+
+.install-banner .btn {
+  padding: 8px 14px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.ib-close {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  background: none;
+  color: var(--smoke);
+  font-size: 18px;
+  line-height: 1;
+  flex: 0 0 30px;
+}
+
+.ib-close:hover {
+  border-color: var(--brass);
+  color: var(--cream);
+}
+
+.install-app-preview {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.install-app-preview img {
+  width: 72px;
+  height: 72px;
+  border-radius: 16px;
+  flex: 0 0 72px;
+  border: 1px solid rgba(217,164,65,.42);
+  box-shadow: 0 10px 26px rgba(0,0,0,.5);
+}
+
+.install-steps {
+  margin: 0;
+  padding-left: 20px;
+  color: #e6dac2;
+  font-size: 14px;
+  line-height: 1.65;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.install-card-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.install-card-row img {
+  width: 56px;
+  height: 56px;
+  border-radius: 13px;
+  flex: 0 0 56px;
+  border: 1px solid rgba(217,164,65,.38);
+  box-shadow: 0 6px 18px rgba(0,0,0,.4);
+}
+
+@media(max-width:560px) {
+  .install-banner {
+    margin: 12px 16px -8px;
+    padding: 9px 10px;
+    gap: 10px;
+  }
+
+  .install-banner img {
+    width: 38px;
+    height: 38px;
+    flex-basis: 38px;
+  }
+
+  .install-banner .btn {
+    padding: 7px 10px;
+    font-size: 11px;
+  }
 }
 
 /* SECURITY & PRIVATE VAULT */

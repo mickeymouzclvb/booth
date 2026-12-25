@@ -11,13 +11,19 @@
   <meta name="description" content="BOOTH — Four shots, one strip. Capture and preserve your favorite memories together.">
 
   <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="BOOTH">
   <meta name="mobile-web-app-capable" content="yes">
 
-  <!-- IMPORTANT: Connect your existing CSS -->
-  <link rel="stylesheet" href="styles.css?v=48">
+  <!-- Home Screen App Manifest & Icons -->
+  <link rel="manifest" href="manifest.webmanifest?v=49">
+  <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png?v=49">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=49">
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png?v=49">
+  <link rel="icon" type="image/png" sizes="512x512" href="icons/icon-512.png?v=49">
 
-  <!-- BOOTH Favicon -->
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23A6303A'/%3E%3Ccircle cx='16' cy='16' r='6' fill='%23F0E6D2'/%3E%3C/svg%3E">
+  <!-- IMPORTANT: Connect your existing CSS -->
+  <link rel="stylesheet" href="styles.css?v=49">
 </head>
 
 <body>
@@ -55,6 +61,7 @@
       <a href="#/memories" data-r="/memories">Memories</a>
       <a href="#/about" data-r="/about">About</a>
       <a href="#/settings" data-r="/settings">Settings</a>
+      <button class="install-btn" id="installBtn" type="button" hidden>📲 Add App</button>
       <button class="vault-btn" id="vaultBtn" type="button">Sign In</button>
 
     </nav>
@@ -80,7 +87,7 @@
       ·
       <a href="#/settings">Settings</a>
       ·
-      v4.8
+      v4.9
     </span>
 
   </footer>
@@ -92,7 +99,7 @@
   <div id="toast" role="status" aria-live="polite"></div>
 
   <!-- IMPORTANT: Connect your JavaScript -->
-  <script type="module" src="main.js?v=48"></script>
+  <script type="module" src="main.js?v=49"></script>
 
 </body>
 </html>

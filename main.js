@@ -1,21 +1,23 @@
 
-import { $, sleep } from './core.js?v=48';
-import { solo } from './solo.js?v=48';
-import { couple } from './couple.js?v=48';
+import { $, sleep, confirmDlg, toast } from './core.js?v=49';
+import { solo } from './solo.js?v=49';
+import { couple } from './couple.js?v=49';
 import {
   home,
   memories,
   about,
   settings,
   openVaultModal,
-  privateGate
-} from './pages.js?v=48';
+  privateGate,
+  isStandaloneApp,
+  setDeferredInstallPrompt,
+  openInstallAppModal
+} from './pages.js?v=49';
 import {
   isCloudConfigured,
   isSignedIn,
   signOutAndLock
-} from './cloud.js?v=48';
-import { confirmDlg, toast } from './core.js?v=48';
+} from './cloud.js?v=49';
 
 // ========================================
 // BOOTH ROUTES
@@ -38,6 +40,41 @@ const app = $('#app');
 const nav = $('#nav');
 const burger = $('#burger');
 const vaultBtn = $('#vaultBtn');
+const installBtn = $('#installBtn');
+
+function updateInstallBtn() {
+  if (!installBtn) return;
+  installBtn.hidden = isStandaloneApp();
+}
+
+if (installBtn) {
+  installBtn.addEventListener('click', () => {
+    nav.classList.remove('open');
+    burger.setAttribute('aria-expanded', 'false');
+    openInstallAppModal();
+  });
+}
+
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  setDeferredInstallPrompt(e);
+  updateInstallBtn();
+});
+
+window.addEventListener('appinstalled', () => {
+  setDeferredInstallPrompt(null);
+  updateInstallBtn();
+  toast('BOOTH added to your Home Screen! ♥');
+});
+
+if (
+  'serviceWorker' in navigator &&
+  (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')
+) {
+  navigator.serviceWorker.register('./sw.js?v=49').catch(() => {});
+}
+
+updateInstallBtn();
 
 function updateVaultBtn() {
   if (!vaultBtn) return;
